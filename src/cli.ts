@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { buildDocumentGraph, normalizeWorkspacePath, writeGraphState } from "./graph";
 import { fixMarkdownDocument, lintMarkdownDocument } from "./linter";
@@ -7,9 +8,29 @@ import { DEFAULT_LINT_OPTIONS, DocumentInput, LintDiagnostic } from "./types";
 
 const DEFAULT_STATE_FILE = ".hdlint/state.json";
 const EXCLUDED_DIRS = new Set([".git", "node_modules", ".hdlint", "dist"]);
+const VALID_FLAGS = new Set(["--fix", "--write-state", "--help", "-h", "--version", "-v"]);
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
+
+  if (args.includes("--help") || args.includes("-h")) {
+    printHelp();
+    return;
+  }
+
+  if (args.includes("--version") || args.includes("-v")) {
+    console.log(readPackageVersion());
+    return;
+  }
+
+  const unknownFlag = args.find((arg) => arg.startsWith("-") && !VALID_FLAGS.has(arg));
+  if (unknownFlag) {
+    console.error(`Unknown option: ${unknownFlag}`);
+    console.error("Run `hdlint --help` for usage.");
+    process.exitCode = 2;
+    return;
+  }
+
   const writeState = args.includes("--write-state");
   const fix = args.includes("--fix");
   const workspaceArg = args.find((arg) => !arg.startsWith("--")) ?? process.cwd();
@@ -124,6 +145,30 @@ async function walk(directory: string): Promise<string[]> {
 function printDiagnostic(documentPath: string, diagnostic: LintDiagnostic): void {
   const severity = diagnostic.severity.toUpperCase();
   console.log(`${documentPath}:${diagnostic.line + 1}:${diagnostic.character + 1} ${severity} ${diagnostic.code} ${diagnostic.message}`);
+}
+
+function printHelp(): void {
+  console.log(`HDLint
+
+Usage:
+  hdlint [workspace] [options]
+
+Options:
+  --fix          Autofix Markdown header issues and write .hdlint/state.json
+  --write-state  Rebuild .hdlint/state.json without modifying documents
+  -v, --version  Print version
+  -h, --help     Print this help
+
+Examples:
+  hdlint
+  hdlint docs --write-state
+  hdlint ../aicompliance --fix`);
+}
+
+function readPackageVersion(): string {
+  const require = createRequire(__filename);
+  const packageJson = require("../package.json") as { version?: string };
+  return packageJson.version ?? "0.0.0";
 }
 
 main().catch((error) => {

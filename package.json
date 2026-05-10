@@ -4,8 +4,21 @@
   "displayName": "HDLint",
   "description": "Cursor/VS Code extension and CLI for validating project document metadata headers.",
   "version": "0.1.0",
-  "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
+  "keywords": [
+    "markdown",
+    "lint",
+    "metadata",
+    "headers",
+    "cursor",
+    "vscode",
+    "documentation"
+  ],
+  "files": [
+    "dist/*.js",
+    "dist/*.d.ts",
+    "README.md"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/swekkiekekkie/hdlint.git"
@@ -23,7 +36,7 @@
   ],
   "main": "./dist/extension.js",
   "bin": {
-    "hdlint": "./dist/cli.js"
+    "hdlint": "dist/cli.js"
   },
   "activationEvents": [
     "onLanguage:markdown",
@@ -114,11 +127,16 @@
     }
   },
   "scripts": {
+    "build": "npm run compile",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "test": "npm run compile && node --test dist/test/*.test.js",
     "vscode:prepublish": "npm run compile",
+    "prepack": "npm run compile",
+    "prepublishOnly": "npm test",
     "package": "vsce package --allow-missing-repository",
+    "package:vsix": "vsce package --allow-missing-repository",
+    "publish:dry-run": "npm publish --dry-run",
     "lint:aicompliance": "npm run compile && node dist/cli.js ../aicompliance --write-state"
   },
   "devDependencies": {

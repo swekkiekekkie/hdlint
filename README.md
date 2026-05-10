@@ -56,17 +56,35 @@ Then install the generated `.vsix` in Cursor.
 
 ## CLI
 
+Run without installing:
+
+```sh
+npx hdlint .
+```
+
 Lint a workspace and rebuild hidden graph state:
 
 ```sh
-npm run compile
-npm exec -- hdlint ../aicompliance --write-state
+npx hdlint ../aicompliance --write-state
 ```
 
 Autofix a workspace and rebuild hidden graph state:
 
 ```sh
-npm exec -- hdlint ../aicompliance --fix
+npx hdlint ../aicompliance --fix
 ```
 
 The CLI exits non-zero when errors are found.
+
+## Local Development
+
+For quick local CLI testing from this repo:
+
+```sh
+npm install
+npm run build
+npm exec -- hdlint samples
+```
+
+`npm link` works for local development, but publishing to npm is the intended path for
+normal `npx hdlint` usage.
