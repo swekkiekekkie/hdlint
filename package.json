@@ -1,0 +1,130 @@
+{
+  "name": "hdlint",
+  "publisher": "swekkiekekkie",
+  "displayName": "HDLint",
+  "description": "Cursor/VS Code extension and CLI for validating project document metadata headers.",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/swekkiekekkie/hdlint.git"
+  },
+  "bugs": {
+    "url": "https://github.com/swekkiekekkie/hdlint/issues"
+  },
+  "homepage": "https://github.com/swekkiekekkie/hdlint#readme",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Linters",
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "bin": {
+    "hdlint": "./dist/cli.js"
+  },
+  "activationEvents": [
+    "onLanguage:markdown",
+    "workspaceContains:**/*.md",
+    "onCommand:hdlint.fixCurrentDocumentHeader",
+    "onCommand:hdlint.rebuildGraphState",
+    "onCommand:hdlint.fixWorkspaceHeaders"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "hdlint.fixCurrentDocumentHeader",
+        "title": "HDLint: Fix Current Document Header"
+      },
+      {
+        "command": "hdlint.rebuildGraphState",
+        "title": "HDLint: Rebuild Hidden Graph State"
+      },
+      {
+        "command": "hdlint.fixWorkspaceHeaders",
+        "title": "HDLint: Fix All Workspace Headers"
+      }
+    ],
+    "configuration": {
+      "title": "HDLint",
+      "properties": {
+        "hdlint.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable document header lint diagnostics."
+        },
+        "hdlint.include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "**/*.md"
+          ],
+          "description": "Markdown file globs to lint."
+        },
+        "hdlint.exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "**/.git/**",
+            "**/node_modules/**",
+            "**/.hdlint/**"
+          ],
+          "description": "Globs to exclude from linting."
+        },
+        "hdlint.stateFile": {
+          "type": "string",
+          "default": ".hdlint/state.json",
+          "description": "Workspace-relative hidden graph/hash state file."
+        },
+        "hdlint.allowedStatuses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "Draft",
+            "In Review",
+            "Approved",
+            "Superseded"
+          ],
+          "description": "Allowed Status header values."
+        },
+        "hdlint.requireReferenceDates": {
+          "type": "boolean",
+          "default": true,
+          "description": "Require header references to include a bracketed target Last updated date."
+        },
+        "hdlint.warnWhenDependencyNewer": {
+          "type": "boolean",
+          "default": true,
+          "description": "Warn when a dependency has a later Last updated date than the current document."
+        },
+        "hdlint.validateSupersedesNotNewer": {
+          "type": "boolean",
+          "default": true,
+          "description": "Warn when a superseded document has a later Last updated date than the superseding document."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "npm run compile && node --test dist/test/*.test.js",
+    "vscode:prepublish": "npm run compile",
+    "package": "vsce package --allow-missing-repository",
+    "lint:aicompliance": "npm run compile && node dist/cli.js ../aicompliance --write-state"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^2.32.0",
+    "typescript": "^5.6.0"
+  }
+}

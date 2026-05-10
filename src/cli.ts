@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+import fs from "node:fs/promises";
+import path from "node:path";
+import { buildDocumentGraph, normalizeWorkspacePath, writeGraphState } from "./graph";
+import { fixMarkdownDocument, lintMarkdownDocument } from "./linter";
+import { DEFAULT_LINT_OPTIONS, DocumentInput, LintDiagnostic } from "./types";
+
+const DEFAULT_STATE_FILE = ".hdlint/state.json";
+const EXCLUDED_DIRS = new Set([".git", "node_modules", ".hdlint", "dist"]);
+
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  const writeState = args.includes("--write-state");
+  const fix = args.includes("--fix");
+  const workspaceArg = args.find((arg) => !arg.startsWith("--")) ?? process.cwd();
+  const workspaceRoot = path.resolve(workspaceArg);
+
+  const documents = await collectMarkdownDocuments(workspaceRoot);
+  let graph = buildDocumentGraph(workspaceRoot, documents);
+
+  if (fix) {
+    const changed = await fixDocuments(workspaceRoot, documents, graph);
+    graph = buildDocumentGraph(workspaceRoot, documents);
+    console.log(`Fixed ${changed} Markdown file${changed === 1 ? "" : "s"}.`);
+  }
+
+  if (writeState || fix) {
+    await writeGraphState(workspaceRoot, DEFAULT_STATE_FILE, graph);
+  }
+
+  let errorCount = 0;
+  let warningCount = 0;
+
+  for (const document of documents) {
+    const diagnostics = lintMarkdownDocument(document.path, document.text, graph, DEFAULT_LINT_OPTIONS);
+    for (const diagnostic of diagnostics) {
+      printDiagnostic(document.path, diagnostic);
+      if (diagnostic.severity === "error") {
+        errorCount += 1;
+      } else if (diagnostic.severity === "warning") {
+        warningCount += 1;
+      }
+    }
+  }
+
+  console.log(`\nChecked ${documents.length} Markdown files: ${errorCount} errors, ${warningCount} warnings.`);
+  process.exitCode = errorCount > 0 ? 1 : 0;
+}
+
+async function fixDocuments(workspaceRoot: string, documents: DocumentInput[], initialGraph: ReturnType<typeof buildDocumentGraph>): Promise<number> {
+  let graph = initialGraph;
+  const changedPaths = new Set<string>();
+
+  for (let pass = 0; pass < 3; pass += 1) {
+    let passChanged = 0;
+
+    for (const document of documents) {
+      const fixed = fixMarkdownDocument(document.path, document.text, graph);
+      if (fixed !== document.text) {
+        document.text = fixed;
+        changedPaths.add(document.path);
+        passChanged += 1;
+      }
+    }
+
+    graph = buildDocumentGraph(workspaceRoot, documents);
+    if (passChanged === 0) {
+      break;
+    }
+  }
+
+  for (const documentPath of changedPaths) {
+    const document = documents.find((candidate) => candidate.path === documentPath);
+    if (!document) {
+      continue;
+    }
+
+    await fs.writeFile(path.join(workspaceRoot, document.path), document.text, "utf8");
+  }
+
+  return changedPaths.size;
+}
+
+async function collectMarkdownDocuments(workspaceRoot: string): Promise<DocumentInput[]> {
+  const absolutePaths = await walk(workspaceRoot);
+  const documents: DocumentInput[] = [];
+
+  for (const absolutePath of absolutePaths) {
+    if (!absolutePath.endsWith(".md")) {
+      continue;
+    }
+
+    const text = await fs.readFile(absolutePath, "utf8");
+    documents.push({
+      path: normalizeWorkspacePath(path.relative(workspaceRoot, absolutePath)),
+      text
+    });
+  }
+
+  documents.sort((a, b) => a.path.localeCompare(b.path));
+  return documents;
+}
+
+async function walk(directory: string): Promise<string[]> {
+  const entries = await fs.readdir(directory, { withFileTypes: true });
+  const results: string[] = [];
+
+  for (const entry of entries) {
+    if (EXCLUDED_DIRS.has(entry.name)) {
+      continue;
+    }
+
+    const absolutePath = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...(await walk(absolutePath)));
+    } else if (entry.isFile()) {
+      results.push(absolutePath);
+    }
+  }
+
+  return results;
+}
+
+function printDiagnostic(documentPath: string, diagnostic: LintDiagnostic): void {
+  const severity = diagnostic.severity.toUpperCase();
+  console.log(`${documentPath}:${diagnostic.line + 1}:${diagnostic.character + 1} ${severity} ${diagnostic.code} ${diagnostic.message}`);
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 2;
+});
