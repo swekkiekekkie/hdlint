@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { CONFIG_FILE_NAME, addIgnorePattern, findProjectRoot, loadWorkspaceConfig } from "../config";
+import { collectMarkdownDocuments } from "../markdownDocuments";
+import { DEFAULT_LINT_OPTIONS } from "../linter";
 
 test("addIgnorePattern merges ignore without dropping schema keys", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hdlinter-cfg-"));
@@ -96,4 +98,37 @@ test("findProjectRoot prefers the nearest package or git marker", () => {
   fs.writeFileSync(path.join(packageRoot, "package.json"), "{}\n");
 
   assert.equal(findProjectRoot(nested), packageRoot);
+});
+
+test("collectMarkdownDocuments counts ignored and allowed headerless Markdown files", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hdlinter-collect-"));
+  fs.mkdirSync(path.join(dir, "docs", "ignored"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "docs", "freeform"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "docs", "a.md"),
+    [
+      "- Status: Draft",
+      "- Owner: PM",
+      "- Reviewers: Siem",
+      "- Last updated: 2026-05-10",
+      "- Milestone: M1",
+      "- Depends on: None",
+      "- Supersedes: None",
+      "",
+      "# A"
+    ].join("\n")
+  );
+  fs.writeFileSync(path.join(dir, "docs", "ignored", "skip.md"), "# Ignored\n");
+  fs.writeFileSync(path.join(dir, "docs", "freeform", "note.md"), "# Freeform\n");
+
+  const collection = await collectMarkdownDocuments(
+    dir,
+    ["docs/ignored/**"],
+    true,
+    DEFAULT_LINT_OPTIONS.schema
+  );
+
+  assert.equal(collection.documents.length, 1);
+  assert.equal(collection.ignoredCount, 1);
+  assert.equal(collection.headerlessAllowedCount, 1);
 });

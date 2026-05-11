@@ -2,17 +2,20 @@
 import fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { CONFIG_FILE_NAME, loadWorkspaceConfig, shouldIgnorePath } from "./config";
+import { createColorizer, shouldUseColor } from "./cliColor";
+import { CONFIG_FILE_NAME, loadWorkspaceConfig } from "./config";
 import { markdownFixOptionsForCli } from "./diagnostics";
-import { buildDocumentGraph, normalizeWorkspacePath, readGraphState, writeGraphState } from "./graph";
+import { buildDocumentGraph, readGraphState, writeGraphState } from "./graph";
 import { parseHeader, todayIso } from "./header";
 import { DEFAULT_LINT_OPTIONS, fixMarkdownDocument, lintMarkdownDocument } from "./linter";
+import { collectMarkdownDocuments } from "./markdownDocuments";
 import type { ResolvedHeaderSchema } from "./schema";
 import { DocumentInput, LintDiagnostic } from "./types";
 
 const DEFAULT_STATE_FILE = ".hdlinter/state.json";
-const EXCLUDED_DIRS = new Set([".git", "node_modules", ".hdlinter", "dist"]);
 const VALID_FLAGS = new Set(["--fix", "--fix-aggressive", "--write-state", "--help", "-h", "--version", "-v"]);
+const outColor = createColorizer(shouldUseColor("stdout"));
+const errColor = createColorizer(shouldUseColor("stderr"));
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -29,8 +32,8 @@ async function main(): Promise<void> {
 
   const unknownFlag = args.find((arg) => arg.startsWith("-") && !VALID_FLAGS.has(arg));
   if (unknownFlag) {
-    console.error(`Unknown option: ${unknownFlag}`);
-    console.error("Run `hdlinter --help` for usage.");
+    console.error(errColor.red(`Unknown option: ${unknownFlag}`));
+    console.error(errColor.dim("Run `hdlinter --help` for usage."));
     process.exitCode = 2;
     return;
   }
@@ -45,9 +48,9 @@ async function main(): Promise<void> {
   const workspaceConfig = loadWorkspaceConfig(requestedRoot, { searchUp: true, createIfMissing: true });
   if (workspaceConfig.schemaErrors.length > 0) {
     for (const message of workspaceConfig.schemaErrors) {
-      console.error(`hdlinter config: ${message}`);
+      console.error(`${errColor.red("hdlinter config:")} ${message}`);
     }
-    console.error(`Fix ${CONFIG_FILE_NAME} before linting.`);
+    console.error(errColor.yellow(`Fix ${CONFIG_FILE_NAME} before linting.`));
     process.exitCode = 2;
     return;
   }
@@ -56,7 +59,7 @@ async function main(): Promise<void> {
   const workspaceRoot = workspaceConfig.workspaceRoot;
 
   if (workspaceConfig.createdConfig) {
-    console.log(`Created ${path.join(workspaceRoot, CONFIG_FILE_NAME)}`);
+    console.log(outColor.cyan(`Created ${path.join(workspaceRoot, CONFIG_FILE_NAME)}`));
   }
 
   const lintOptions = {
@@ -65,12 +68,13 @@ async function main(): Promise<void> {
     schema
   };
 
-  const documents = await collectMarkdownDocuments(
+  const collection = await collectMarkdownDocuments(
     workspaceRoot,
     runtimeConfig.ignore,
     runtimeConfig.allowMissingHeaders,
     schema
   );
+  const { documents, ignoredCount, headerlessAllowedCount } = collection;
   const previousGraph = await readGraphState(workspaceRoot, DEFAULT_STATE_FILE);
   let graph = buildDocumentGraph(workspaceRoot, documents, schema);
 
@@ -86,7 +90,7 @@ async function main(): Promise<void> {
       markdownFixOptionsForCli({ aggressiveFix: fixAggressive })
     );
     graph = buildDocumentGraph(workspaceRoot, documents, schema);
-    console.log(`Fixed ${changed} Markdown file${changed === 1 ? "" : "s"}.`);
+    console.log(outColor.cyan(`Fixed ${changed} Markdown file${changed === 1 ? "" : "s"}.`));
   }
 
   let errorCount = 0;
@@ -108,11 +112,13 @@ async function main(): Promise<void> {
     if (errorCount === 0) {
       await writeGraphState(workspaceRoot, DEFAULT_STATE_FILE, graph);
     } else {
-      console.error(`\nSkipped writing ${DEFAULT_STATE_FILE} because lint errors remain.`);
+      console.error(`\n${errColor.yellow(`Skipped writing ${DEFAULT_STATE_FILE} because lint errors remain.`)}`);
     }
   }
 
-  console.log(`\nChecked ${documents.length} Markdown files: ${errorCount} errors, ${warningCount} warnings.`);
+  console.log(
+    `\n${formatSummary(documents.length, errorCount, warningCount, ignoredCount, headerlessAllowedCount)}`
+  );
   process.exitCode = errorCount > 0 ? 1 : 0;
 }
 
@@ -163,63 +169,43 @@ async function fixDocuments(
   return changedPaths.size;
 }
 
-async function collectMarkdownDocuments(
-  workspaceRoot: string,
-  ignorePatterns: string[],
-  allowMissingHeaders: boolean,
-  schema: ResolvedHeaderSchema
-): Promise<DocumentInput[]> {
-  const absolutePaths = await walk(workspaceRoot);
-  const documents: DocumentInput[] = [];
-
-  for (const absolutePath of absolutePaths) {
-    if (!absolutePath.endsWith(".md")) {
-      continue;
-    }
-
-    const workspacePath = normalizeWorkspacePath(path.relative(workspaceRoot, absolutePath));
-    if (shouldIgnorePath(workspacePath, ignorePatterns)) {
-      continue;
-    }
-
-    const text = await fs.readFile(absolutePath, "utf8");
-    if (allowMissingHeaders && !parseHeader(text, schema).hasHeaderStart) {
-      continue;
-    }
-
-    documents.push({
-      path: workspacePath,
-      text
-    });
-  }
-
-  documents.sort((a, b) => a.path.localeCompare(b.path));
-  return documents;
-}
-
-async function walk(directory: string): Promise<string[]> {
-  const entries = await fs.readdir(directory, { withFileTypes: true });
-  const results: string[] = [];
-
-  for (const entry of entries) {
-    if (EXCLUDED_DIRS.has(entry.name)) {
-      continue;
-    }
-
-    const absolutePath = path.join(directory, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...(await walk(absolutePath)));
-    } else if (entry.isFile()) {
-      results.push(absolutePath);
-    }
-  }
-
-  return results;
-}
-
 function printDiagnostic(documentPath: string, diagnostic: LintDiagnostic): void {
+  const location = outColor.dim(`${documentPath}:${diagnostic.line + 1}:${diagnostic.character + 1}`);
   const severity = diagnostic.severity.toUpperCase();
-  console.log(`${documentPath}:${diagnostic.line + 1}:${diagnostic.character + 1} ${severity} ${diagnostic.code} ${diagnostic.message}`);
+  const coloredSeverity =
+    diagnostic.severity === "error"
+      ? outColor.red(severity)
+      : diagnostic.severity === "warning"
+        ? outColor.yellow(severity)
+        : outColor.cyan(severity);
+  console.log(`${location} ${coloredSeverity} ${outColor.bold(diagnostic.code)} ${diagnostic.message}`);
+}
+
+function formatSummary(
+  checkedCount: number,
+  errorCount: number,
+  warningCount: number,
+  ignoredCount: number,
+  headerlessAllowedCount: number
+): string {
+  const status =
+    errorCount > 0
+      ? outColor.red(`${errorCount} error${errorCount === 1 ? "" : "s"}`)
+      : outColor.green(`${errorCount} errors`);
+  const warnings =
+    warningCount > 0
+      ? outColor.yellow(`${warningCount} warning${warningCount === 1 ? "" : "s"}`)
+      : outColor.green(`${warningCount} warnings`);
+  const extras = [];
+
+  if (ignoredCount > 0) {
+    extras.push(outColor.dim(`${ignoredCount} ignored`));
+  }
+  if (headerlessAllowedCount > 0) {
+    extras.push(outColor.dim(`${headerlessAllowedCount} document${headerlessAllowedCount === 1 ? "" : "s"} without header (allowed)`));
+  }
+
+  return `Checked ${checkedCount} Markdown file${checkedCount === 1 ? "" : "s"}: ${status}, ${warnings}${extras.length > 0 ? `, ${extras.join(", ")}` : ""}.`;
 }
 
 function printHelp(): void {
@@ -252,6 +238,6 @@ function readPackageVersion(): string {
 }
 
 main().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error));
+  console.error(errColor.red(error instanceof Error ? error.message : String(error)));
   process.exitCode = 2;
 });

@@ -1,6 +1,7 @@
 import { compareIsoDate, isValidIsoDate, parseHeader, parseReferenceValue, resolveCanonicalFieldName, resolveReferenceTarget, splitLines, todayIso } from "./header";
 import type { ResolvedField } from "./schema";
 import { contentHashForText } from "./graph";
+import { markdownPathDiagnostics } from "./markdownPaths";
 import {
   buildNormalizedHeaderTextFromSchema,
   fixMarkdownDocumentWithSchema,
@@ -140,6 +141,11 @@ export function lintMarkdownDocument(
       text
     );
   }
+
+  const bodyStartLine = headerBlockEndLineExclusive(text, schema);
+  diagnostics.push(
+    ...markdownPathDiagnostics(documentPath, lines.slice(bodyStartLine).join("\n"), graph, bodyStartLine)
+  );
 
   return diagnostics;
 }

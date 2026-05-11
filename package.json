@@ -3,7 +3,7 @@
   "publisher": "swekkiekekkie",
   "displayName": "hdlinter",
   "description": "Cursor/VS Code extension and CLI for validating project document metadata headers.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "MIT",
   "keywords": [
     "markdown",

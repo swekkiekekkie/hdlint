@@ -12,6 +12,7 @@ import {
 } from "./header";
 import type { DocumentGraph } from "./types";
 import type { LintDiagnostic } from "./types";
+import { fixBareMarkdownPaths } from "./markdownPaths";
 
 const EMPTY_RANGE = { character: 0, endCharacter: 1 };
 
@@ -405,7 +406,7 @@ export function fixMarkdownDocumentWithSchema(
     forceLastUpdated,
     previousGraph
   );
-  const body = stripExistingHeader(text, schema, stripUnknown);
+  const body = fixBareMarkdownPaths(documentPath, stripExistingHeader(text, schema, stripUnknown), graph);
   return body ? `${header}\n\n${body}` : `${header}\n`;
 }
 

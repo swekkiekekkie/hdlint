@@ -25,6 +25,8 @@ The linter enforces this header shape at the top of every Markdown file:
 - Header links must include the referenced document's `Last updated` date in brackets
   after the link.
 - Referenced files must exist when they point at local Markdown files.
+- Bare local `.md` paths in normal document body text must be clickable Markdown
+  links. Inline code, fenced code blocks, images, URLs, and existing links are ignored.
 - `Last updated` must change when the body or stable metadata changes.
 - `Last updated` must not change when only volatile header data changes.
 - A dependency newer than the current document is flagged as possible drift.
@@ -74,6 +76,8 @@ Create `hdlinter.conf.json` in the project root:
 
 - `ignore` skips workspace-relative Markdown paths matched by glob.
 - `allowMissingHeaders` lets freeform Markdown files exist without a metadata header.
+  The CLI summary reports how many Markdown files were allowed through this path so
+  a clean lint is not mistaken for full metadata coverage.
 - When missing headers are not allowed, Cursor exposes Quick Fixes to either insert a
   normalized header or add the file to `ignore`.
 - The config file may be empty. An empty marker means "use defaults."
@@ -130,7 +134,8 @@ Lint a workspace and rebuild hidden graph state:
 npx hdlinter ../aicompliance --write-state
 ```
 
-Autofix a workspace (safe structural fixes and placeholders; does not remove unknown header lines):
+Autofix a workspace (safe structural fixes, body `.md` path links, and placeholders;
+does not remove unknown header lines):
 
 ```sh
 npx hdlinter ../aicompliance --fix
@@ -143,6 +148,9 @@ npx hdlinter ../aicompliance --fix-aggressive
 ```
 
 The CLI exits non-zero when errors are found.
+CLI output uses ANSI color when stdout/stderr are terminals. `NO_COLOR` disables color,
+and `FORCE_COLOR=1` enables it for redirected output. The final summary includes
+configured ignored Markdown files and allowed headerless Markdown files when present.
 
 ## Local Development
 

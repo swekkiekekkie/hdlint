@@ -17,6 +17,7 @@ while `--fix-aggressive` also strips unknown consecutive header fields when need
 | `invalid-last-updated` | error | Date field is not valid ISO `YYYY-MM-DD`. | reconcile-header-placeholder |
 | `empty-reference-field` | error | Reference field empty or invalid placeholder. | reconcile-header-placeholder |
 | `raw-header-reference` | error | Reference field contains non-link fragments. | normalize-references |
+| `raw-markdown-path` | error | Body text contains a bare local Markdown path instead of a clickable link. | link-markdown-path |
 | `missing-reference-date` | error | Local-style reference lacks bracketed target date. | add-reference-date |
 | `invalid-reference-date` | error | Reference bracket date malformed. | fix-reference-date |
 | `missing-reference-target` | error | Linked Markdown path not present in workspace graph. | drop-missing-reference |

@@ -255,6 +255,113 @@ test("full document fixer drops unresolvable local references", () => {
   assert.deepEqual(diagnostics, []);
 });
 
+test("bare Markdown paths in body prose, lists, and tables are reported", () => {
+  const documents: DocumentInput[] = [
+    {
+      path: "docs/a.md",
+      text: markdownDocument(
+        {},
+        [
+          "# A",
+          "",
+          "Read docs/b.md before review.",
+          "- Follow docs/c.md",
+          "| File |",
+          "| --- |",
+          "| docs/b.md |"
+        ].join("\n")
+      )
+    },
+    {
+      path: "docs/b.md",
+      text: markdownDocument({}, "# B")
+    },
+    {
+      path: "docs/c.md",
+      text: markdownDocument({}, "# C")
+    }
+  ];
+
+  const graph = buildDocumentGraph("/tmp/workspace", documents, DEFAULT_LINT_OPTIONS.schema);
+  const diagnostics = lintMarkdownDocument(documents[0].path, documents[0].text, graph, DEFAULT_LINT_OPTIONS);
+
+  assert.equal(diagnostics.filter((diagnostic) => diagnostic.code === "raw-markdown-path").length, 3);
+});
+
+test("body Markdown path scanner ignores existing links, urls, images, and code", () => {
+  const documents: DocumentInput[] = [
+    {
+      path: "docs/a.md",
+      text: markdownDocument(
+        {},
+        [
+          "# A",
+          "",
+          "Read [B](docs/b.md) and ![Alt](docs/b.md).",
+          "External https://example.com/docs/b.md is not local.",
+          "Inline `docs/b.md` stays literal.",
+          "",
+          "```",
+          "docs/b.md",
+          "```",
+          "",
+          "A non-markdown path docs/b.txt is ignored."
+        ].join("\n")
+      )
+    },
+    {
+      path: "docs/b.md",
+      text: markdownDocument({}, "# B")
+    }
+  ];
+
+  const graph = buildDocumentGraph("/tmp/workspace", documents, DEFAULT_LINT_OPTIONS.schema);
+  const diagnostics = lintMarkdownDocument(documents[0].path, documents[0].text, graph, DEFAULT_LINT_OPTIONS);
+
+  assert.ok(!diagnostics.some((diagnostic) => diagnostic.code === "raw-markdown-path"));
+});
+
+test("safe autofix links resolvable bare body Markdown paths only", () => {
+  const documents: DocumentInput[] = [
+    {
+      path: "docs/a.md",
+      text: markdownDocument({}, "# A\n\nRead b.md and missing.md.")
+    },
+    {
+      path: "docs/b.md",
+      text: markdownDocument({}, "# B")
+    }
+  ];
+
+  const graph = buildDocumentGraph("/tmp/workspace", documents, DEFAULT_LINT_OPTIONS.schema);
+  const fixed = fixMarkdownDocument(documents[0].path, documents[0].text, graph, "2026-05-10");
+
+  assert.match(fixed, /Read \[b\.md]\(b\.md\) and missing\.md\./);
+
+  const fixedGraph = buildDocumentGraph("/tmp/workspace", [{ ...documents[0], text: fixed }, documents[1]], DEFAULT_LINT_OPTIONS.schema);
+  const diagnostics = lintMarkdownDocument(documents[0].path, fixed, fixedGraph, DEFAULT_LINT_OPTIONS);
+  assert.equal(diagnostics.filter((diagnostic) => diagnostic.code === "raw-markdown-path").length, 1);
+});
+
+test("raw header references are not double-reported as body Markdown paths", () => {
+  const documents: DocumentInput[] = [
+    {
+      path: "docs/a.md",
+      text: markdownDocument({ "Depends on": "b.md" }, "# A")
+    },
+    {
+      path: "docs/b.md",
+      text: markdownDocument({}, "# B")
+    }
+  ];
+
+  const graph = buildDocumentGraph("/tmp/workspace", documents, DEFAULT_LINT_OPTIONS.schema);
+  const diagnostics = lintMarkdownDocument(documents[0].path, documents[0].text, graph, DEFAULT_LINT_OPTIONS);
+
+  assert.ok(diagnostics.some((diagnostic) => diagnostic.code === "raw-header-reference"));
+  assert.ok(!diagnostics.some((diagnostic) => diagnostic.code === "raw-markdown-path"));
+});
+
 test("config ignore globs match workspace-relative markdown paths", () => {
   assert.equal(shouldIgnorePath("docs/initial/qna.md", ["docs/initial/**"]), true);
   assert.equal(shouldIgnorePath("docs/m1/problem.md", ["docs/initial/**"]), false);

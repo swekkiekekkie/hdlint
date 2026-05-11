@@ -91,6 +91,13 @@ export const DIAGNOSTIC_REGISTRY: DiagnosticDefinition[] = [
     defaultFixSafety: "safe"
   },
   {
+    code: "raw-markdown-path",
+    severity: "error",
+    summary: "Body text contains a bare local Markdown path instead of a clickable link.",
+    fixKinds: ["link-markdown-path"],
+    defaultFixSafety: "safe"
+  },
+  {
     code: "missing-reference-date",
     severity: "error",
     summary: "Reference is missing a bracketed target date.",
