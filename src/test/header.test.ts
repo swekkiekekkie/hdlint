@@ -1,38 +1,47 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildDocumentGraph } from "../graph";
+import { shouldIgnorePath } from "../config";
+import { buildDocumentGraph, contentHashForText } from "../graph";
 import { buildNormalizedHeaderText, fixMarkdownDocument, lintMarkdownDocument } from "../linter";
-import { DEFAULT_LINT_OPTIONS, DocumentInput } from "../types";
+import { DEFAULT_LINT_OPTIONS, DocumentInput, HeaderField, HeaderValues } from "../types";
+
+function markdownDocument(values: HeaderValues = {}, body = "# A"): string {
+  const fields: Record<HeaderField, string> = {
+    Status: values.Status ?? "Draft",
+    Owner: values.Owner ?? "Project Manager",
+    Reviewers: values.Reviewers ?? "Siem",
+    "Last updated": values["Last updated"] ?? "2026-05-10",
+    Milestone: values.Milestone ?? "M1",
+    "Depends on": values["Depends on"] ?? "None",
+    Supersedes: values.Supersedes ?? "None"
+  };
+
+  return [
+    `- Status: ${fields.Status}`,
+    `- Owner: ${fields.Owner}`,
+    `- Reviewers: ${fields.Reviewers}`,
+    `- Last updated: ${fields["Last updated"]}`,
+    `- Milestone: ${fields.Milestone}`,
+    `- Depends on: ${fields["Depends on"]}`,
+    `- Supersedes: ${fields.Supersedes}`,
+    "",
+    body
+  ].join("\n");
+}
+
+function plainMarkdownDocument(values: HeaderValues = {}, body = "# A"): string {
+  return markdownDocument(values, body).replace(/^- /gm, "");
+}
 
 test("valid dated markdown references pass", () => {
   const documents: DocumentInput[] = [
     {
       path: "docs/a.md",
-      text: [
-        "Status: Draft",
-        "Owner: Project Manager",
-        "Reviewers: Siem",
-        "Last updated: 2026-05-10",
-        "Milestone: M1",
-        "Depends on: [B](b.md) [2026-05-09]",
-        "Supersedes: None",
-        "",
-        "# A"
-      ].join("\n")
+      text: markdownDocument({ "Depends on": "[B](b.md) [2026-05-09]" }, "# A")
     },
     {
       path: "docs/b.md",
-      text: [
-        "Status: Draft",
-        "Owner: Project Manager",
-        "Reviewers: Siem",
-        "Last updated: 2026-05-09",
-        "Milestone: M1",
-        "Depends on: None",
-        "Supersedes: None",
-        "",
-        "# B"
-      ].join("\n")
+      text: markdownDocument({ "Last updated": "2026-05-09" }, "# B")
     }
   ];
 
@@ -42,35 +51,44 @@ test("valid dated markdown references pass", () => {
   assert.deepEqual(diagnostics, []);
 });
 
+test("plain headers are accepted but reported as non-list headers", () => {
+  const document: DocumentInput = {
+    path: "docs/a.md",
+    text: plainMarkdownDocument()
+  };
+
+  const graph = buildDocumentGraph("/tmp/workspace", [document]);
+  const diagnostics = lintMarkdownDocument(document.path, document.text, graph, DEFAULT_LINT_OPTIONS);
+
+  assert.equal(diagnostics.filter((diagnostic) => diagnostic.code === "header-not-list").length, 7);
+});
+
+test("missing headers can be explicitly allowed", () => {
+  const document: DocumentInput = {
+    path: "docs/freeform.md",
+    text: ["# Freeform", "", "No metadata header yet."].join("\n")
+  };
+  const graph = buildDocumentGraph("/tmp/workspace", [document]);
+
+  const diagnostics = lintMarkdownDocument(
+    document.path,
+    document.text,
+    graph,
+    { ...DEFAULT_LINT_OPTIONS, allowMissingHeaders: true }
+  );
+
+  assert.deepEqual(diagnostics, []);
+});
+
 test("raw path dependencies are reported and can be normalized", () => {
   const documents: DocumentInput[] = [
     {
       path: "docs/a.md",
-      text: [
-        "Status: Draft",
-        "Owner: Project Manager",
-        "Reviewers: Siem",
-        "Last updated: 2026-05-10",
-        "Milestone: M1",
-        "Depends on: b.md",
-        "Supersedes: None",
-        "",
-        "# A"
-      ].join("\n")
+      text: markdownDocument({ "Depends on": "b.md" }, "# A")
     },
     {
       path: "docs/b.md",
-      text: [
-        "Status: Draft",
-        "Owner: Project Manager",
-        "Reviewers: Siem",
-        "Last updated: 2026-05-09",
-        "Milestone: M1",
-        "Depends on: None",
-        "Supersedes: None",
-        "",
-        "# B"
-      ].join("\n")
+      text: markdownDocument({ "Last updated": "2026-05-09" }, "# B")
     }
   ];
 
@@ -79,38 +97,18 @@ test("raw path dependencies are reported and can be normalized", () => {
   assert.ok(diagnostics.some((diagnostic) => diagnostic.code === "raw-header-reference"));
 
   const header = buildNormalizedHeaderText(documents[0].path, documents[0].text, graph, "2026-05-10");
-  assert.match(header, /Depends on: \[b\.md\]\(b\.md\) \[2026-05-09\]/);
+  assert.match(header, /^- Depends on: \[b\.md\]\(b\.md\) \[2026-05-09\]$/m);
 });
 
 test("stale dependency date is reported", () => {
   const documents: DocumentInput[] = [
     {
       path: "docs/a.md",
-      text: [
-        "Status: Draft",
-        "Owner: Project Manager",
-        "Reviewers: Siem",
-        "Last updated: 2026-05-10",
-        "Milestone: M1",
-        "Depends on: [B](b.md) [2026-05-01]",
-        "Supersedes: None",
-        "",
-        "# A"
-      ].join("\n")
+      text: markdownDocument({ "Depends on": "[B](b.md) [2026-05-01]" }, "# A")
     },
     {
       path: "docs/b.md",
-      text: [
-        "Status: Draft",
-        "Owner: Project Manager",
-        "Reviewers: Siem",
-        "Last updated: 2026-05-09",
-        "Milestone: M1",
-        "Depends on: None",
-        "Supersedes: None",
-        "",
-        "# B"
-      ].join("\n")
+      text: markdownDocument({ "Last updated": "2026-05-09" }, "# B")
     }
   ];
 
@@ -120,29 +118,98 @@ test("stale dependency date is reported", () => {
   assert.ok(diagnostics.some((diagnostic) => diagnostic.code === "stale-reference-date"));
 });
 
+test("body or stable metadata changes require today's Last updated date", () => {
+  const previousDocument: DocumentInput = {
+    path: "docs/a.md",
+    text: markdownDocument({ "Last updated": "2026-05-10" }, "# A\n\nOriginal body.")
+  };
+  const currentDocument: DocumentInput = {
+    path: "docs/a.md",
+    text: markdownDocument({ "Last updated": "2026-05-10" }, "# A\n\nChanged body.")
+  };
+
+  const previousGraph = buildDocumentGraph("/tmp/workspace", [previousDocument]);
+  const graph = buildDocumentGraph("/tmp/workspace", [currentDocument]);
+  const diagnostics = lintMarkdownDocument(
+    currentDocument.path,
+    currentDocument.text,
+    graph,
+    DEFAULT_LINT_OPTIONS,
+    previousGraph,
+    "2026-05-11"
+  );
+
+  assert.ok(diagnostics.some((diagnostic) => diagnostic.code === "stale-last-updated"));
+
+  const fixed = fixMarkdownDocument(currentDocument.path, currentDocument.text, graph, "2026-05-11");
+  assert.match(fixed, /^- Last updated: 2026-05-11$/m);
+});
+
+test("date-only Last updated changes are rejected and restored by autofix", () => {
+  const previousDocument: DocumentInput = {
+    path: "docs/a.md",
+    text: markdownDocument({ "Last updated": "2026-05-10" }, "# A\n\nSame body.")
+  };
+  const currentDocument: DocumentInput = {
+    path: "docs/a.md",
+    text: markdownDocument({ "Last updated": "2026-05-11" }, "# A\n\nSame body.")
+  };
+
+  const previousGraph = buildDocumentGraph("/tmp/workspace", [previousDocument]);
+  const graph = buildDocumentGraph("/tmp/workspace", [currentDocument]);
+  const diagnostics = lintMarkdownDocument(
+    currentDocument.path,
+    currentDocument.text,
+    graph,
+    DEFAULT_LINT_OPTIONS,
+    previousGraph,
+    "2026-05-11"
+  );
+
+  assert.ok(diagnostics.some((diagnostic) => diagnostic.code === "unnecessary-last-updated-change"));
+
+  const fixed = fixMarkdownDocument(currentDocument.path, currentDocument.text, graph, "2026-05-11", true, previousGraph);
+  assert.match(fixed, /^- Last updated: 2026-05-10$/m);
+});
+
+test("reference date refreshes do not change the content hash", () => {
+  const previous = markdownDocument({
+    "Last updated": "2026-05-10",
+    "Depends on": "[B](b.md) [2026-05-10]"
+  });
+  const current = markdownDocument({
+    "Last updated": "2026-05-10",
+    "Depends on": "[B](b.md) [2026-05-11]"
+  });
+
+  assert.equal(contentHashForText(current), contentHashForText(previous));
+});
+
+test("graph state is deterministic and portable", () => {
+  const graph = buildDocumentGraph("/tmp/workspace-a", [
+    {
+      path: "docs/a.md",
+      text: markdownDocument()
+    }
+  ]);
+
+  assert.equal(graph.workspaceRoot, ".");
+  assert.equal(graph.generatedAt, "");
+});
+
 test("normalizer canonicalizes status casing", () => {
   const document: DocumentInput = {
     path: "docs/a.md",
-    text: [
-      "Status: draft",
-      "Owner: Project Manager",
-      "Reviewers: Siem",
-      "Last updated: 2026-05-10",
-      "Milestone: M1",
-      "Depends on: None",
-      "Supersedes: None",
-      "",
-      "# A"
-    ].join("\n")
+    text: markdownDocument({ Status: "draft" }, "# A")
   };
 
   const graph = buildDocumentGraph("/tmp/workspace", [document]);
   const header = buildNormalizedHeaderText(document.path, document.text, graph, "2026-05-10");
 
-  assert.match(header, /^Status: Draft/m);
+  assert.match(header, /^- Status: Draft$/m);
 });
 
-test("full document fixer inserts header without deleting existing title", () => {
+test("full document fixer inserts a list header without deleting existing title", () => {
   const document: DocumentInput = {
     path: "docs/title-first.md",
     text: [
@@ -163,34 +230,29 @@ test("full document fixer inserts header without deleting existing title", () =>
   const graph = buildDocumentGraph("/tmp/workspace", [document]);
   const fixed = fixMarkdownDocument(document.path, document.text, graph, "2026-05-10");
 
-  assert.match(fixed, /^Status: Draft\n/);
-  assert.match(fixed, /\n\n# Title First\n/);
-  assert.match(fixed, /\nBody\.$/);
+  assert.match(fixed, /^- Status: Draft\n/);
+  assert.match(fixed, /\n\n# Title First\n\nBody\.$/);
 });
 
 test("full document fixer drops unresolvable local references", () => {
   const document: DocumentInput = {
     path: "docs/a.md",
-    text: [
-      "Status: Draft",
-      "Owner: Project Manager",
-      "Reviewers: Siem",
-      "Last updated: 2026-05-10",
-      "Milestone: M1",
-      "Depends on: missing.md",
-      "Supersedes: None",
-      "",
-      "# A"
-    ].join("\n")
+    text: markdownDocument({ "Depends on": "missing.md" }, "# A")
   };
 
   const graph = buildDocumentGraph("/tmp/workspace", [document]);
   const fixed = fixMarkdownDocument(document.path, document.text, graph, "2026-05-10");
 
-  assert.match(fixed, /Depends on: None/);
+  assert.match(fixed, /^- Depends on: None$/m);
 
   const fixedGraph = buildDocumentGraph("/tmp/workspace", [{ ...document, text: fixed }]);
   const diagnostics = lintMarkdownDocument(document.path, fixed, fixedGraph, DEFAULT_LINT_OPTIONS);
 
   assert.deepEqual(diagnostics, []);
+});
+
+test("config ignore globs match workspace-relative markdown paths", () => {
+  assert.equal(shouldIgnorePath("docs/initial/qna.md", ["docs/initial/**"]), true);
+  assert.equal(shouldIgnorePath("docs/m1/problem.md", ["docs/initial/**"]), false);
+  assert.equal(shouldIgnorePath("README.md", ["README.md"]), true);
 });

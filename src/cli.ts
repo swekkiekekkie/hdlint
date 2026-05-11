@@ -2,12 +2,14 @@
 import fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { buildDocumentGraph, normalizeWorkspacePath, writeGraphState } from "./graph";
+import { loadRuntimeConfig, shouldIgnorePath } from "./config";
+import { buildDocumentGraph, normalizeWorkspacePath, readGraphState, writeGraphState } from "./graph";
+import { parseHeader, todayIso } from "./header";
 import { fixMarkdownDocument, lintMarkdownDocument } from "./linter";
 import { DEFAULT_LINT_OPTIONS, DocumentInput, LintDiagnostic } from "./types";
 
-const DEFAULT_STATE_FILE = ".hdlint/state.json";
-const EXCLUDED_DIRS = new Set([".git", "node_modules", ".hdlint", "dist"]);
+const DEFAULT_STATE_FILE = ".hdlinter/state.json";
+const EXCLUDED_DIRS = new Set([".git", "node_modules", ".hdlinter", "dist"]);
 const VALID_FLAGS = new Set(["--fix", "--write-state", "--help", "-h", "--version", "-v"]);
 
 async function main(): Promise<void> {
@@ -26,7 +28,7 @@ async function main(): Promise<void> {
   const unknownFlag = args.find((arg) => arg.startsWith("-") && !VALID_FLAGS.has(arg));
   if (unknownFlag) {
     console.error(`Unknown option: ${unknownFlag}`);
-    console.error("Run `hdlint --help` for usage.");
+    console.error("Run `hdlinter --help` for usage.");
     process.exitCode = 2;
     return;
   }
@@ -35,25 +37,28 @@ async function main(): Promise<void> {
   const fix = args.includes("--fix");
   const workspaceArg = args.find((arg) => !arg.startsWith("--")) ?? process.cwd();
   const workspaceRoot = path.resolve(workspaceArg);
+  const today = todayIso();
+  const runtimeConfig = loadRuntimeConfig(workspaceRoot);
+  const lintOptions = {
+    ...DEFAULT_LINT_OPTIONS,
+    allowMissingHeaders: runtimeConfig.allowMissingHeaders
+  };
 
-  const documents = await collectMarkdownDocuments(workspaceRoot);
+  const documents = await collectMarkdownDocuments(workspaceRoot, runtimeConfig.ignore, runtimeConfig.allowMissingHeaders);
+  const previousGraph = await readGraphState(workspaceRoot, DEFAULT_STATE_FILE);
   let graph = buildDocumentGraph(workspaceRoot, documents);
 
   if (fix) {
-    const changed = await fixDocuments(workspaceRoot, documents, graph);
+    const changed = await fixDocuments(workspaceRoot, documents, graph, runtimeConfig.allowMissingHeaders, previousGraph, today);
     graph = buildDocumentGraph(workspaceRoot, documents);
     console.log(`Fixed ${changed} Markdown file${changed === 1 ? "" : "s"}.`);
-  }
-
-  if (writeState || fix) {
-    await writeGraphState(workspaceRoot, DEFAULT_STATE_FILE, graph);
   }
 
   let errorCount = 0;
   let warningCount = 0;
 
   for (const document of documents) {
-    const diagnostics = lintMarkdownDocument(document.path, document.text, graph, DEFAULT_LINT_OPTIONS);
+    const diagnostics = lintMarkdownDocument(document.path, document.text, graph, lintOptions, previousGraph, today);
     for (const diagnostic of diagnostics) {
       printDiagnostic(document.path, diagnostic);
       if (diagnostic.severity === "error") {
@@ -64,11 +69,26 @@ async function main(): Promise<void> {
     }
   }
 
+  if (writeState || fix) {
+    if (errorCount === 0) {
+      await writeGraphState(workspaceRoot, DEFAULT_STATE_FILE, graph);
+    } else {
+      console.error(`\nSkipped writing ${DEFAULT_STATE_FILE} because lint errors remain.`);
+    }
+  }
+
   console.log(`\nChecked ${documents.length} Markdown files: ${errorCount} errors, ${warningCount} warnings.`);
   process.exitCode = errorCount > 0 ? 1 : 0;
 }
 
-async function fixDocuments(workspaceRoot: string, documents: DocumentInput[], initialGraph: ReturnType<typeof buildDocumentGraph>): Promise<number> {
+async function fixDocuments(
+  workspaceRoot: string,
+  documents: DocumentInput[],
+  initialGraph: ReturnType<typeof buildDocumentGraph>,
+  allowMissingHeaders: boolean,
+  previousGraph: ReturnType<typeof buildDocumentGraph> | undefined,
+  today: string
+): Promise<number> {
   let graph = initialGraph;
   const changedPaths = new Set<string>();
 
@@ -76,7 +96,11 @@ async function fixDocuments(workspaceRoot: string, documents: DocumentInput[], i
     let passChanged = 0;
 
     for (const document of documents) {
-      const fixed = fixMarkdownDocument(document.path, document.text, graph);
+      if (allowMissingHeaders && !parseHeader(document.text).hasHeaderStart) {
+        continue;
+      }
+
+      const fixed = fixMarkdownDocument(document.path, document.text, graph, today, true, previousGraph);
       if (fixed !== document.text) {
         document.text = fixed;
         changedPaths.add(document.path);
@@ -102,7 +126,7 @@ async function fixDocuments(workspaceRoot: string, documents: DocumentInput[], i
   return changedPaths.size;
 }
 
-async function collectMarkdownDocuments(workspaceRoot: string): Promise<DocumentInput[]> {
+async function collectMarkdownDocuments(workspaceRoot: string, ignorePatterns: string[], allowMissingHeaders: boolean): Promise<DocumentInput[]> {
   const absolutePaths = await walk(workspaceRoot);
   const documents: DocumentInput[] = [];
 
@@ -111,9 +135,18 @@ async function collectMarkdownDocuments(workspaceRoot: string): Promise<Document
       continue;
     }
 
+    const workspacePath = normalizeWorkspacePath(path.relative(workspaceRoot, absolutePath));
+    if (shouldIgnorePath(workspacePath, ignorePatterns)) {
+      continue;
+    }
+
     const text = await fs.readFile(absolutePath, "utf8");
+    if (allowMissingHeaders && !parseHeader(text).hasHeaderStart) {
+      continue;
+    }
+
     documents.push({
-      path: normalizeWorkspacePath(path.relative(workspaceRoot, absolutePath)),
+      path: workspacePath,
       text
     });
   }
@@ -148,21 +181,21 @@ function printDiagnostic(documentPath: string, diagnostic: LintDiagnostic): void
 }
 
 function printHelp(): void {
-  console.log(`HDLint
+  console.log(`hdlinter
 
 Usage:
-  hdlint [workspace] [options]
+  hdlinter [workspace] [options]
 
 Options:
-  --fix          Autofix Markdown header issues and write .hdlint/state.json
-  --write-state  Rebuild .hdlint/state.json without modifying documents
+  --fix          Autofix Markdown header issues and write state if clean
+  --write-state  Rebuild .hdlinter/state.json after a clean lint
   -v, --version  Print version
   -h, --help     Print this help
 
 Examples:
-  hdlint
-  hdlint docs --write-state
-  hdlint ../aicompliance --fix`);
+  hdlinter
+  hdlinter docs --write-state
+  hdlinter ../aicompliance --fix`);
 }
 
 function readPackageVersion(): string {

@@ -13,15 +13,17 @@ export function hashSha256(text: string): string {
 }
 
 export function buildDocumentGraph(workspaceRoot: string, documents: DocumentInput[]): DocumentGraph {
-  const normalizedRoot = path.resolve(workspaceRoot);
   const nodes: Record<string, DocumentNode> = {};
 
   for (const document of documents) {
     const documentPath = normalizeWorkspacePath(document.path);
     const header = parseHeader(document.text);
+    const stableMetadata = stableMetadataForHash(document.text);
     nodes[documentPath] = {
       path: documentPath,
       hashSha256: hashSha256(document.text),
+      contentHashSha256: contentHashForText(document.text),
+      stableMetadataHashSha256: hashSha256(stableMetadata),
       status: header.values.Status,
       owner: header.values.Owner,
       reviewers: header.values.Reviewers,
@@ -41,11 +43,61 @@ export function buildDocumentGraph(workspaceRoot: string, documents: DocumentInp
 
   return {
     version: 1,
-    generatedAt: new Date().toISOString(),
-    workspaceRoot: normalizedRoot,
+    generatedAt: "",
+    workspaceRoot: ".",
     documents: nodes,
     edges
   };
+}
+
+export function bodyForHash(text: string): string {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+  let bodyStart = 0;
+
+  for (const field of ["Status", "Owner", "Reviewers", "Last updated", "Milestone", "Depends on", "Supersedes"]) {
+    const match = /^(?:-\s+)?([^:]+):\s*/.exec(lines[bodyStart] ?? "");
+    if (!match || match[1].trim() !== field) {
+      bodyStart = 0;
+      break;
+    }
+
+    bodyStart += 1;
+  }
+
+  if (bodyStart > 0 && lines[bodyStart]?.trim() === "") {
+    bodyStart += 1;
+  }
+
+  const remaining = lines.slice(bodyStart);
+  while (remaining.length > 0 && remaining[0].trim() === "") {
+    remaining.shift();
+  }
+
+  return remaining.join("\n").trimEnd();
+}
+
+export function contentHashForText(text: string): string {
+  return hashSha256(`${stableMetadataForHash(text)}\n\n${bodyForHash(text)}`);
+}
+
+function stableMetadataForHash(text: string): string {
+  const header = parseHeader(text);
+  const stableValues = {
+    Status: header.values.Status ?? "",
+    Owner: header.values.Owner ?? "",
+    Reviewers: header.values.Reviewers ?? "",
+    Milestone: header.values.Milestone ?? "",
+    "Depends on": stableReferenceTargets(header.values["Depends on"]),
+    Supersedes: stableReferenceTargets(header.values.Supersedes)
+  };
+
+  return JSON.stringify(stableValues);
+}
+
+function stableReferenceTargets(value: string | undefined): string[] {
+  return extractReferenceCandidates(value)
+    .map((candidate) => candidate.target)
+    .sort();
 }
 
 function collectEdges(

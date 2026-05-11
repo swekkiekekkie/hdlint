@@ -14,7 +14,7 @@ export function parseHeader(text: string): ParsedHeader {
   const parsedLines = HEADER_FIELDS.map((expectedField, index) => {
     const raw = lines[index] ?? "";
     const cleaned = index === 0 ? raw.replace(/^\uFEFF/, "") : raw;
-    const match = /^([^:]+):\s*(.*)$/.exec(cleaned);
+    const match = /^(?:-\s+)?([^:]+):\s*(.*)$/.exec(cleaned);
     const actualField = match?.[1]?.trim();
     const value = match?.[2]?.trim();
 
@@ -27,7 +27,8 @@ export function parseHeader(text: string): ParsedHeader {
       actualField,
       value,
       line: index,
-      raw
+      raw,
+      isListItem: /^-\s+/.test(cleaned)
     };
   });
 
@@ -44,7 +45,7 @@ export function extractHeaderValuesLoose(text: string): HeaderValues {
   const values: HeaderValues = {};
 
   for (const line of lines) {
-    const match = /^([^:]+):\s*(.*)$/.exec(line);
+    const match = /^(?:-\s+)?([^:]+):\s*(.*)$/.exec(line);
     if (!match) {
       continue;
     }
@@ -72,7 +73,11 @@ export function isValidIsoDate(value: string | undefined): boolean {
 }
 
 export function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 
 export function compareIsoDate(a: string | undefined, b: string | undefined): number | undefined {

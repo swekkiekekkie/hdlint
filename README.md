@@ -1,33 +1,77 @@
-# HDLint
+# hdlinter
 
 Cursor/VS Code extension and CLI for validating Markdown planning headers.
 
 The linter enforces this header shape at the top of every Markdown file:
 
 ```md
-Status: Draft
-Owner: Project Manager
-Reviewers: Siem, Vansh
-Last updated: 2026-05-10
-Milestone: M1
-Depends on: Markdown links with bracketed dependency dates
-Supersedes: None
+- Status: Draft
+- Owner: Project Manager
+- Reviewers: Siem, Vansh
+- Last updated: 2026-05-11
+- Milestone: M1
+- Depends on: [Execution Plan](docs/mvp-execution-plan.md) [2026-05-10]
+- Supersedes: None
 ```
 
 ## Rules
 
 - Required fields must appear in order.
+- Header fields are written as unordered list items so GitHub renders them as
+  separate lines without raw `<br>` tags.
 - `Status` must be one of `Draft`, `In Review`, `Approved`, or `Superseded`.
 - `Last updated` must be a valid ISO date.
 - `Depends on` and `Supersedes` must be either `None` or Markdown links.
 - Header links must include the referenced document's `Last updated` date in brackets
   after the link.
 - Referenced files must exist when they point at local Markdown files.
+- `Last updated` must change when the body or stable metadata changes.
+- `Last updated` must not change when only volatile header data changes.
 - A dependency newer than the current document is flagged as possible drift.
 - A superseded document newer than the superseding document is flagged as suspicious.
 
-The extension writes hidden graph/hash state to `.hdlint/state.json`. That file
-is implementation state, not a planning artifact.
+## State And Git
+
+The extension writes hidden graph/hash state to `.hdlinter/state.json`. That file
+is the accepted document baseline, so projects that rely on freshness checks should
+commit it to git.
+
+Content freshness is checked from a hash of:
+
+- the post-header body
+- stable header fields: `Status`, `Owner`, `Reviewers`, `Milestone`, dependency
+  targets, and superseded targets
+
+These are excluded from the freshness hash:
+
+- `Last updated`
+- dependency and supersedes date annotations such as `[2026-05-11]`
+- list-marker/header formatting changes
+
+This means refreshing dependency dates does not force an unrelated date bump. It also
+means a date-only `Last updated` change is reported and autofixed back to the previous
+accepted date.
+
+The state file is intentionally deterministic: it does not store an absolute workspace
+path or generated timestamp. `hdlinter --write-state` writes state only after a clean
+lint run. `hdlinter --fix` fixes documents first, then writes state only if errors are
+gone.
+
+## Configuration
+
+Create `hdlinter.config.json` in the workspace root:
+
+```json
+{
+  "ignore": ["docs/initial/**", "vendor/**/*.md"],
+  "allowMissingHeaders": false
+}
+```
+
+- `ignore` skips workspace-relative Markdown paths matched by glob.
+- `allowMissingHeaders` lets freeform Markdown files exist without a metadata header.
+- When missing headers are not allowed, Cursor exposes Quick Fixes to either insert a
+  normalized header or add the file to `ignore`.
 
 ## Cursor Setup
 
@@ -59,19 +103,19 @@ Then install the generated `.vsix` in Cursor.
 Run without installing:
 
 ```sh
-npx hdlint .
+npx hdlinter .
 ```
 
 Lint a workspace and rebuild hidden graph state:
 
 ```sh
-npx hdlint ../aicompliance --write-state
+npx hdlinter ../aicompliance --write-state
 ```
 
 Autofix a workspace and rebuild hidden graph state:
 
 ```sh
-npx hdlint ../aicompliance --fix
+npx hdlinter ../aicompliance --fix
 ```
 
 The CLI exits non-zero when errors are found.
@@ -83,8 +127,14 @@ For quick local CLI testing from this repo:
 ```sh
 npm install
 npm run build
-npm exec -- hdlint samples
+npm exec -- hdlinter samples
 ```
 
 `npm link` works for local development, but publishing to npm is the intended path for
-normal `npx hdlint` usage.
+normal `npx hdlinter` usage.
+
+## Future Work
+
+See [Future Work Plan](docs/future-work-plan.md) for the detailed roadmap. The focus
+is configurability, granular diagnostics/autofixes, and stronger testing. Modularity is
+treated as an enabling constraint, not a broad refactor goal.

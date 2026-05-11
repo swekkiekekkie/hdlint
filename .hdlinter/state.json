@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "generatedAt": "2026-05-11T10:39:38.177Z",
+  "workspaceRoot": "/home/simon/wslprogrammeren/hdlinter",
+  "documents": {
+    "docs/future-work-plan.md": {
+      "path": "docs/future-work-plan.md",
+      "hashSha256": "ba1dbae8401fb2d0cd94c205246b973195b47db68198e3240cdcb45e080aa01d",
+      "contentHashSha256": "dfb746fe0ac565b8d9a4e16f7af67a11b8c445cc8ba66bcaeb02f57b9762eaa9",
+      "stableMetadataHashSha256": "0f00a4a496d3cbc78180ec6f9b09f003be98fc924eb0ea4053101715e00b4655",
+      "status": "Draft",
+      "owner": "Siem",
+      "reviewers": "Siem",
+      "lastUpdated": "2026-05-11",
+      "milestone": "Post-0.1",
+      "title": "hdlinter Future Work Plan"
+    },
+    "README.md": {
+      "path": "README.md",
+      "hashSha256": "ec753d2bfba89050e159724e193b05b21b2c5218aa7c91f0eaf27d5457f173ef",
+      "contentHashSha256": "c495d97a9f65cd4b1e83acae07c2f0c1d9317eadf7d42561578cd5d4bdf23ca8",
+      "stableMetadataHashSha256": "a60e37863e728640666f03bf60e522320e3387517040ecdf87b4efe71c5fa0c1",
+      "title": "hdlinter"
+    },
+    "samples/invalid.md": {
+      "path": "samples/invalid.md",
+      "hashSha256": "c467eee519ca8985e7ece71b2d5cbb9ce2ca4a1c4c46b3b9fc0a595c50a8e867",
+      "contentHashSha256": "523f31ee65d98937068b87f22a47f04a7b2405da7bce7c49aba22b494667fda7",
+      "stableMetadataHashSha256": "8f75d0425fec571a07486c77668ee908234f587a5f8c03b6b5b2636283f6b081",
+      "status": "draft",
+      "owner": "Project Manager",
+      "reviewers": "Siem",
+      "lastUpdated": "2026-05-10",
+      "milestone": "M1",
+      "title": "Invalid Sample"
+    },
+    "samples/valid.md": {
+      "path": "samples/valid.md",
+      "hashSha256": "64331f9d078fb10cdd94f2a988e0c4dbba541820983089f212220d544a47d346",
+      "contentHashSha256": "7ea978251bb1d353d3208e9c31f2f57b5f7d3121f0c1a4583148daa93607bbbb",
+      "stableMetadataHashSha256": "54a7072104e2a4a1ae33218794222019ad5081d865ca58f93562e0dff93d28db",
+      "status": "Draft",
+      "owner": "Project Manager",
+      "reviewers": "Siem, Vansh",
+      "lastUpdated": "2026-05-11",
+      "milestone": "M1",
+      "title": "Valid Sample"
+    }
+  },
+  "edges": [
+    {
+      "from": "samples/invalid.md",
+      "to": "samples/valid.md",
+      "kind": "dependsOn",
+      "label": "valid.md",
+      "actualLastUpdated": "2026-05-11",
+      "targetExists": true
+    }
+  ]
+}

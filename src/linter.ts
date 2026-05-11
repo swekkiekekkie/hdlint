@@ -1,4 +1,5 @@
 import { compareIsoDate, extractHeaderValuesLoose, extractReferenceCandidates, formatReference, isExternalTarget, isValidIsoDate, parseHeader, parseReferenceValue, resolveReferenceTarget, splitLines, todayIso } from "./header";
+import { contentHashForText } from "./graph";
 import { DocumentGraph, HEADER_FIELDS, HeaderField, HeaderValues, LintDiagnostic, LintOptions } from "./types";
 
 const EMPTY_RANGE = { character: 0, endCharacter: 1 };
@@ -7,13 +8,19 @@ export function lintMarkdownDocument(
   documentPath: string,
   text: string,
   graph: DocumentGraph,
-  options: LintOptions
+  options: LintOptions,
+  previousGraph?: DocumentGraph,
+  today: string = todayIso()
 ): LintDiagnostic[] {
   const diagnostics: LintDiagnostic[] = [];
   const lines = splitLines(text);
   const header = parseHeader(text);
 
   if (!header.hasHeaderStart) {
+    if (options.allowMissingHeaders) {
+      return diagnostics;
+    }
+
     diagnostics.push(diagnostic("missing-header", "error", "Markdown file must start with a document metadata header.", 0, 0, 1));
   }
 
@@ -40,6 +47,19 @@ export function lintMarkdownDocument(
           "empty-header-field",
           "error",
           `Header field \`${expected}\` must not be empty.`,
+          headerLine.line,
+          0,
+          rawLength
+        )
+      );
+    }
+
+    if (options.requireListHeader && headerLine.actualField === expected && !headerLine.isListItem) {
+      diagnostics.push(
+        diagnostic(
+          "header-not-list",
+          "warning",
+          `Header field \`${expected}\` should be an unordered list item for GitHub rendering.`,
           headerLine.line,
           0,
           rawLength
@@ -89,6 +109,8 @@ export function lintMarkdownDocument(
     );
   }
 
+  validateContentFreshness(documentPath, text, lastUpdated, graph, previousGraph, today, diagnostics);
+
   validateReferences("Depends on", "dependsOn", documentPath, header.values["Depends on"], lastUpdated, graph, options, diagnostics);
   validateReferences("Supersedes", "supersedes", documentPath, header.values.Supersedes, lastUpdated, graph, options, diagnostics);
 
@@ -96,6 +118,56 @@ export function lintMarkdownDocument(
 
   function fieldLine(field: HeaderField): number {
     return HEADER_FIELDS.indexOf(field);
+  }
+}
+
+function validateContentFreshness(
+  documentPath: string,
+  text: string,
+  currentLastUpdated: string | undefined,
+  graph: DocumentGraph,
+  previousGraph: DocumentGraph | undefined,
+  today: string,
+  diagnostics: LintDiagnostic[]
+): void {
+  const previousNode = previousGraph?.documents[documentPath];
+  const currentHash = graph.documents[documentPath]?.contentHashSha256 ?? contentHashForText(text);
+  if (!previousNode?.contentHashSha256 || !currentHash) {
+    return;
+  }
+
+  if (previousNode.contentHashSha256 === currentHash) {
+    if (
+      isValidIsoDate(previousNode.lastUpdated) &&
+      isValidIsoDate(currentLastUpdated) &&
+      previousNode.lastUpdated !== currentLastUpdated
+    ) {
+      diagnostics.push(
+        diagnostic(
+          "unnecessary-last-updated-change",
+          "error",
+          `\`Last updated\` changed from ${previousNode.lastUpdated} to ${currentLastUpdated}, but document content and stable metadata did not change.`,
+          HEADER_FIELDS.indexOf("Last updated"),
+          0,
+          1
+        )
+      );
+    }
+
+    return;
+  }
+
+  if (previousNode.contentHashSha256 !== currentHash && compareIsoDate(currentLastUpdated, today) === -1) {
+    diagnostics.push(
+      diagnostic(
+        "stale-last-updated",
+        "error",
+        `Document content changed since the last accepted state; update \`Last updated\` to ${today}.`,
+        HEADER_FIELDS.indexOf("Last updated"),
+        0,
+        1
+      )
+    );
   }
 }
 
@@ -233,14 +305,17 @@ export function buildNormalizedHeaderText(
   text: string,
   graph: DocumentGraph,
   today: string = todayIso(),
-  forceLastUpdated: boolean = false
+  forceLastUpdated: boolean = false,
+  previousGraph?: DocumentGraph
 ): string {
   const loose = extractHeaderValuesLoose(text);
-  const lastUpdated = forceLastUpdated
-    ? recommendedReviewDate(documentPath, graph, today)
-    : isValidIsoDate(loose["Last updated"])
-      ? loose["Last updated"]!
-      : today;
+  const previousLastUpdated = previousLastUpdatedForSameContent(documentPath, text, previousGraph);
+  const lastUpdated = previousLastUpdated ??
+    (forceLastUpdated
+      ? recommendedReviewDate(documentPath, graph, today)
+      : isValidIsoDate(loose["Last updated"])
+        ? loose["Last updated"]!
+        : today);
 
   const values: Record<HeaderField, string> = {
     Status: normalizeStatus(loose.Status),
@@ -252,7 +327,7 @@ export function buildNormalizedHeaderText(
     Supersedes: normalizeReferenceValue(documentPath, loose.Supersedes || "None", graph, today)
   };
 
-  return HEADER_FIELDS.map((field) => `${field}: ${values[field]}`).join("\n");
+  return HEADER_FIELDS.map((field) => `- ${field}: ${values[field]}`).join("\n");
 }
 
 export function fixMarkdownDocument(
@@ -260,9 +335,10 @@ export function fixMarkdownDocument(
   text: string,
   graph: DocumentGraph,
   today: string = todayIso(),
-  forceLastUpdated: boolean = true
+  forceLastUpdated: boolean = true,
+  previousGraph?: DocumentGraph
 ): string {
-  const header = buildNormalizedHeaderText(documentPath, text, graph, today, forceLastUpdated);
+  const header = buildNormalizedHeaderText(documentPath, text, graph, today, forceLastUpdated, previousGraph);
   const body = stripExistingHeader(text);
 
   return body ? `${header}\n\n${body}` : `${header}\n`;
@@ -346,13 +422,22 @@ export function recommendedReviewDate(documentPath: string, graph: DocumentGraph
   return [fallbackToday, ...relatedDates].sort().at(-1) ?? fallbackToday;
 }
 
+function previousLastUpdatedForSameContent(documentPath: string, text: string, previousGraph: DocumentGraph | undefined): string | undefined {
+  const previousNode = previousGraph?.documents[documentPath];
+  if (!previousNode?.contentHashSha256 || !isValidIsoDate(previousNode.lastUpdated)) {
+    return undefined;
+  }
+
+  return previousNode.contentHashSha256 === contentHashForText(text) ? previousNode.lastUpdated : undefined;
+}
+
 function stripExistingHeader(text: string): string {
   const lines = splitLines(text);
   const removable = new Set<number>();
   const scanLimit = Math.min(lines.length, 30);
 
   for (let index = 0; index < scanLimit; index += 1) {
-    const match = /^([^:]+):\s*(.*)$/.exec(lines[index]);
+    const match = /^(?:-\s+)?([^:]+):\s*(.*)$/.exec(lines[index]);
     if (match && HEADER_FIELDS.includes(match[1].trim() as HeaderField)) {
       removable.add(index);
     }
@@ -367,7 +452,7 @@ function stripExistingHeader(text: string): string {
     remaining.shift();
   }
 
-  return remaining.join("\n").replace(/^\s*\n/, "").replace(/\s+$/, "");
+  return remaining.join("\n").replace(/\n{3,}/g, "\n\n").replace(/^\s*\n/, "").replace(/\s+$/, "");
 }
 
 function diagnostic(

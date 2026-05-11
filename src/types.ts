@@ -20,6 +20,7 @@ export interface HeaderLine {
   value?: string;
   line: number;
   raw: string;
+  isListItem: boolean;
 }
 
 export interface ParsedHeader {
@@ -52,6 +53,8 @@ export interface DocumentInput {
 export interface DocumentNode {
   path: string;
   hashSha256: string;
+  contentHashSha256: string;
+  stableMetadataHashSha256: string;
   status?: string;
   owner?: string;
   reviewers?: string;
@@ -85,6 +88,8 @@ export interface LintOptions {
   requireReferenceDates: boolean;
   warnWhenDependencyNewer: boolean;
   validateSupersedesNotNewer: boolean;
+  requireListHeader: boolean;
+  allowMissingHeaders: boolean;
 }
 
 export interface LintDiagnostic {
@@ -101,5 +106,16 @@ export const DEFAULT_LINT_OPTIONS: LintOptions = {
   allowedStatuses: ["Draft", "In Review", "Approved", "Superseded"],
   requireReferenceDates: true,
   warnWhenDependencyNewer: true,
-  validateSupersedesNotNewer: true
+  validateSupersedesNotNewer: true,
+  requireListHeader: true,
+  allowMissingHeaders: false
 };
+
+export interface HdlinterConfig {
+  ignore: string[];
+  allowMissingHeaders: boolean;
+}
+
+export interface RuntimeConfig extends HdlinterConfig {
+  configPath?: string;
+}

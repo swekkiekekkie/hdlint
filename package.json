@@ -1,9 +1,9 @@
 {
-  "name": "hdlint",
+  "name": "hdlinter",
   "publisher": "swekkiekekkie",
-  "displayName": "HDLint",
+  "displayName": "hdlinter",
   "description": "Cursor/VS Code extension and CLI for validating project document metadata headers.",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "license": "MIT",
   "keywords": [
     "markdown",
@@ -17,16 +17,17 @@
   "files": [
     "dist/*.js",
     "dist/*.d.ts",
-    "README.md"
+    "README.md",
+    "LICENSE*"
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/swekkiekekkie/hdlint.git"
+    "url": "git+https://github.com/swekkiekekkie/hdlinter.git"
   },
   "bugs": {
-    "url": "https://github.com/swekkiekekkie/hdlint/issues"
+    "url": "https://github.com/swekkiekekkie/hdlinter/issues"
   },
-  "homepage": "https://github.com/swekkiekekkie/hdlint#readme",
+  "homepage": "https://github.com/swekkiekekkie/hdlinter#readme",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -36,39 +37,40 @@
   ],
   "main": "./dist/extension.js",
   "bin": {
-    "hdlint": "dist/cli.js"
+    "hdlinter": "dist/cli.js"
   },
   "activationEvents": [
     "onLanguage:markdown",
     "workspaceContains:**/*.md",
-    "onCommand:hdlint.fixCurrentDocumentHeader",
-    "onCommand:hdlint.rebuildGraphState",
-    "onCommand:hdlint.fixWorkspaceHeaders"
+    "onCommand:hdlinter.fixCurrentDocumentHeader",
+    "onCommand:hdlinter.rebuildGraphState",
+    "onCommand:hdlinter.fixWorkspaceHeaders",
+    "onCommand:hdlinter.addFileToIgnore"
   ],
   "contributes": {
     "commands": [
       {
-        "command": "hdlint.fixCurrentDocumentHeader",
-        "title": "HDLint: Fix Current Document Header"
+        "command": "hdlinter.fixCurrentDocumentHeader",
+        "title": "hdlinter: Fix Current Document Header"
       },
       {
-        "command": "hdlint.rebuildGraphState",
-        "title": "HDLint: Rebuild Hidden Graph State"
+        "command": "hdlinter.rebuildGraphState",
+        "title": "hdlinter: Rebuild Hidden Graph State"
       },
       {
-        "command": "hdlint.fixWorkspaceHeaders",
-        "title": "HDLint: Fix All Workspace Headers"
+        "command": "hdlinter.fixWorkspaceHeaders",
+        "title": "hdlinter: Fix All Workspace Headers"
       }
     ],
     "configuration": {
-      "title": "HDLint",
+      "title": "hdlinter",
       "properties": {
-        "hdlint.enabled": {
+        "hdlinter.enabled": {
           "type": "boolean",
           "default": true,
           "description": "Enable document header lint diagnostics."
         },
-        "hdlint.include": {
+        "hdlinter.include": {
           "type": "array",
           "items": {
             "type": "string"
@@ -78,7 +80,7 @@
           ],
           "description": "Markdown file globs to lint."
         },
-        "hdlint.exclude": {
+        "hdlinter.exclude": {
           "type": "array",
           "items": {
             "type": "string"
@@ -86,16 +88,16 @@
           "default": [
             "**/.git/**",
             "**/node_modules/**",
-            "**/.hdlint/**"
+            "**/.hdlinter/**"
           ],
           "description": "Globs to exclude from linting."
         },
-        "hdlint.stateFile": {
+        "hdlinter.stateFile": {
           "type": "string",
-          "default": ".hdlint/state.json",
+          "default": ".hdlinter/state.json",
           "description": "Workspace-relative hidden graph/hash state file."
         },
-        "hdlint.allowedStatuses": {
+        "hdlinter.allowedStatuses": {
           "type": "array",
           "items": {
             "type": "string"
@@ -108,20 +110,25 @@
           ],
           "description": "Allowed Status header values."
         },
-        "hdlint.requireReferenceDates": {
+        "hdlinter.requireReferenceDates": {
           "type": "boolean",
           "default": true,
           "description": "Require header references to include a bracketed target Last updated date."
         },
-        "hdlint.warnWhenDependencyNewer": {
+        "hdlinter.warnWhenDependencyNewer": {
           "type": "boolean",
           "default": true,
           "description": "Warn when a dependency has a later Last updated date than the current document."
         },
-        "hdlint.validateSupersedesNotNewer": {
+        "hdlinter.validateSupersedesNotNewer": {
           "type": "boolean",
           "default": true,
           "description": "Warn when a superseded document has a later Last updated date than the superseding document."
+        },
+        "hdlinter.requireListHeader": {
+          "type": "boolean",
+          "default": true,
+          "description": "Require metadata header lines to be unordered list items for GitHub rendering."
         }
       }
     }
