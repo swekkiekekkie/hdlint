@@ -15,7 +15,7 @@ export type HeaderValues = Partial<Record<HeaderField, string>>;
 export type Severity = "error" | "warning" | "info";
 
 export interface HeaderLine {
-  expectedField: HeaderField;
+  expectedField: string;
   actualField?: string;
   value?: string;
   line: number;
@@ -24,7 +24,8 @@ export interface HeaderLine {
 }
 
 export interface ParsedHeader {
-  values: HeaderValues;
+  /** Canonical field names → values (from the fixed-prefix header lines, same merge rules as legacy parseHeader). */
+  values: Record<string, string>;
   lines: HeaderLine[];
   hasHeaderStart: boolean;
   headerLineCount: number;
@@ -90,6 +91,8 @@ export interface LintOptions {
   validateSupersedesNotNewer: boolean;
   requireListHeader: boolean;
   allowMissingHeaders: boolean;
+  /** Resolved header schema (defaults to built-in legacy seven-field schema). */
+  schema: import("./schema").ResolvedHeaderSchema;
 }
 
 export interface LintDiagnostic {
@@ -102,20 +105,28 @@ export interface LintDiagnostic {
   endCharacter: number;
 }
 
-export const DEFAULT_LINT_OPTIONS: LintOptions = {
-  allowedStatuses: ["Draft", "In Review", "Approved", "Superseded"],
-  requireReferenceDates: true,
-  warnWhenDependencyNewer: true,
-  validateSupersedesNotNewer: true,
-  requireListHeader: true,
-  allowMissingHeaders: false
-};
-
 export interface HdlinterConfig {
   ignore: string[];
   allowMissingHeaders: boolean;
+  schemaVersion?: number;
+  statuses?: string[];
+  fieldAliases?: Record<string, string>;
+  stripUnknownHeaderFields?: boolean;
+  header?: {
+    format?: string;
+    fields?: unknown[];
+  };
 }
 
 export interface RuntimeConfig extends HdlinterConfig {
   configPath?: string;
+}
+
+export interface LoadedWorkspaceConfig {
+  runtime: RuntimeConfig;
+  schema: import("./schema").ResolvedHeaderSchema;
+  schemaErrors: string[];
+  workspaceRoot: string;
+  configFound: boolean;
+  createdConfig: boolean;
 }

@@ -2,7 +2,7 @@
 - Owner: Siem
 - Reviewers: Siem
 - Last updated: 2026-05-11
-- Milestone: Post-0.1
+- Milestone: Post-0.2
 - Depends on: None
 - Supersedes: None
 
@@ -19,8 +19,9 @@ a broad refactor project before the product shape is clearer.
 
 ## Current Product Contract
 
-The current package is a fixed-schema Markdown header linter with a CLI and Cursor/VS
-Code extension. It validates:
+The current package is an opt-in, schema-driven Markdown header linter with a CLI and
+Cursor/VS Code extension. A project is linted only when `hdlinter.conf.json` exists
+above the lint root. The default schema validates:
 
 - required header field order
 - list-style header rendering
@@ -33,7 +34,8 @@ Code extension. It validates:
 - content/stable-metadata freshness against `.hdlinter/state.json`
 
 The state file is an accepted baseline and should be committed by projects that rely
-on freshness checks.
+on freshness checks. The hdlinter repository itself intentionally does not include a
+config marker, so opening it in Cursor does not lint it by default.
 
 ## Guiding Constraints
 
@@ -55,14 +57,16 @@ rules, references, date semantics, and fixes without changing hdlinter source co
 
 ### Near-Term Scope
 
-The first configurable layer should be small and concrete:
+The first configurable layer is small and concrete:
 
 - `ignore`: already present.
 - `allowMissingHeaders`: already present.
-- `fields`: custom field order, still using the current field behavior where possible.
-- `statuses`: project-defined allowed status values.
-- `stateFile`: move from VS Code setting into `hdlinter.config.json` too.
-- `requireListHeader`: move from VS Code setting into `hdlinter.config.json` too.
+- `schemaVersion: 1` with `header.fields`: already present.
+- `statuses`: already present for project-defined status values.
+- `fieldAliases`: already present for migrations and renamed fields.
+- `stripUnknownHeaderFields`: already present for review-level cleanup.
+- `stateFile`: move from VS Code setting into `hdlinter.conf.json` too.
+- `requireListHeader`: move from VS Code setting into `hdlinter.conf.json` too.
 
 Example near-term config:
 
@@ -78,7 +82,7 @@ Example near-term config:
 
 ### Schema DSL Direction
 
-A later schema should describe fields explicitly:
+The current schema preview describes fields explicitly:
 
 ```json
 {
@@ -415,14 +419,14 @@ package stabilizes.
 
 ### Test Quality Targets
 
-Before `0.2.0`:
+Before `0.3.0`:
 
 - at least one fixture per diagnostic code
 - CLI integration coverage for state write behavior
 - config loader and glob matcher edge cases
 - no untested diagnostic code
 
-Before `0.3.0`:
+Before `0.4.0`:
 
 - schema config fixture suite
 - compatibility tests proving default schema output matches legacy hardcoded output
@@ -449,7 +453,7 @@ Done locally:
 
 ### 0.1.3: Diagnostic Reference And Registry
 
-Deliver:
+Done locally:
 
 - diagnostic registry
 - `docs/diagnostics.md`
@@ -458,14 +462,25 @@ Deliver:
 
 ### 0.1.4: Better Config Foundation
 
-Deliver:
+Done locally:
 
 - config validation diagnostics
-- move `stateFile`, `requireListHeader`, and `statuses` into `hdlinter.config.json`
+- move `statuses` into `hdlinter.conf.json`
 - CLI and Cursor use the same normalized config object
 - tests for invalid config and default config
 
-### 0.2.0: Fixture-Based Test Harness
+### 0.2.0: Config Schema And Opt-In Activation
+
+Done locally:
+
+- `schemaVersion: 1` field declarations
+- alias-aware parsing and schema-driven hashing
+- safe vs review-level fixes for unknown fields
+- CLI bootstrap of an empty `hdlinter.conf.json`
+- Cursor/VS Code diagnostics disabled when no config marker exists
+- docs bundled in the npm package
+
+### 0.2.1: Fixture-Based Test Harness
 
 Deliver:
 
@@ -478,10 +493,9 @@ Deliver:
 
 Deliver:
 
-- `schemaVersion: 1`
-- field declarations for current default schema
-- generated parser/rule behavior for default schema
-- compatibility tests against current hardcoded behavior
+- move `stateFile` and `requireListHeader` into config
+- compatibility tests against the default schema
+- migration docs for common field aliases
 
 ### 0.4.0: Schema-Driven Header Rules
 
@@ -506,8 +520,8 @@ Deliver:
 
 ## Immediate Next Actions
 
-1. Publish `0.1.2` after reviewing this state/date change.
-2. Add `docs/diagnostics.md` and a diagnostic registry.
-3. Add fixture test harness.
-4. Add config validation and move remaining settings into `hdlinter.config.json`.
+1. Publish `0.2.0` after reviewing the opt-in config marker behavior.
+2. Add fixture test harness.
+3. Add CLI integration coverage for config bootstrap and state writes.
+4. Move `stateFile` and `requireListHeader` into `hdlinter.conf.json`.
 5. Add GitHub Actions once the repository remote is aligned with the renamed package.

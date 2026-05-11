@@ -3,7 +3,7 @@
   "publisher": "swekkiekekkie",
   "displayName": "hdlinter",
   "description": "Cursor/VS Code extension and CLI for validating project document metadata headers.",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "license": "MIT",
   "keywords": [
     "markdown",
@@ -17,6 +17,7 @@
   "files": [
     "dist/*.js",
     "dist/*.d.ts",
+    "docs/**/*.md",
     "README.md",
     "LICENSE*"
   ],
@@ -41,7 +42,6 @@
   },
   "activationEvents": [
     "onLanguage:markdown",
-    "workspaceContains:**/*.md",
     "onCommand:hdlinter.fixCurrentDocumentHeader",
     "onCommand:hdlinter.rebuildGraphState",
     "onCommand:hdlinter.fixWorkspaceHeaders",

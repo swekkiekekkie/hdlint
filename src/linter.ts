@@ -1,8 +1,29 @@
-import { compareIsoDate, extractHeaderValuesLoose, extractReferenceCandidates, formatReference, isExternalTarget, isValidIsoDate, parseHeader, parseReferenceValue, resolveReferenceTarget, splitLines, todayIso } from "./header";
+import { compareIsoDate, isValidIsoDate, parseHeader, parseReferenceValue, resolveCanonicalFieldName, resolveReferenceTarget, splitLines, todayIso } from "./header";
+import type { ResolvedField } from "./schema";
 import { contentHashForText } from "./graph";
-import { DocumentGraph, HEADER_FIELDS, HeaderField, HeaderValues, LintDiagnostic, LintOptions } from "./types";
+import {
+  buildNormalizedHeaderTextFromSchema,
+  fixMarkdownDocumentWithSchema,
+  headerBlockEndLineExclusive,
+  headerStructureDiagnostics,
+  mergeCanonicalHeaderValues,
+  normalizeReferenceValue as normalizeReferenceValueFromSchema,
+  type MarkdownFixOptions
+} from "./reconcile";
+import { defaultResolvedSchema } from "./schema";
+import { DocumentGraph, LintDiagnostic, LintOptions } from "./types";
 
 const EMPTY_RANGE = { character: 0, endCharacter: 1 };
+
+export const DEFAULT_LINT_OPTIONS: LintOptions = {
+  allowedStatuses: ["Draft", "In Review", "Approved", "Superseded"],
+  requireReferenceDates: true,
+  warnWhenDependencyNewer: true,
+  validateSupersedesNotNewer: true,
+  requireListHeader: true,
+  allowMissingHeaders: false,
+  schema: defaultResolvedSchema()
+};
 
 export function lintMarkdownDocument(
   documentPath: string,
@@ -13,48 +34,38 @@ export function lintMarkdownDocument(
   today: string = todayIso()
 ): LintDiagnostic[] {
   const diagnostics: LintDiagnostic[] = [];
+  const schema = options.schema;
   const lines = splitLines(text);
-  const header = parseHeader(text);
+  const header = parseHeader(text, schema);
+  const merged = mergeCanonicalHeaderValues(text, schema);
+
+  const lastUpdatedField = schema.fields.find((f) => f.role === "lastUpdated");
+
+  if (!header.hasHeaderStart && options.allowMissingHeaders) {
+    return diagnostics;
+  }
+
+  diagnostics.push(...headerStructureDiagnostics(text, schema));
+
+  if (!header.hasHeaderStart && diagnostics.length === 0) {
+    diagnostics.push(diagnostic("missing-header", "error", "Markdown file must start with a document metadata header.", 0, 0, 1));
+    return diagnostics;
+  }
 
   if (!header.hasHeaderStart) {
-    if (options.allowMissingHeaders) {
-      return diagnostics;
-    }
-
-    diagnostics.push(diagnostic("missing-header", "error", "Markdown file must start with a document metadata header.", 0, 0, 1));
+    return diagnostics;
   }
 
   for (const headerLine of header.lines) {
     const expected = headerLine.expectedField;
     const rawLength = headerLine.raw.length || 1;
-    if (headerLine.actualField !== expected) {
-      diagnostics.push(
-        diagnostic(
-          "invalid-field-order",
-          "error",
-          `Expected header field \`${expected}:\` on line ${headerLine.line + 1}.`,
-          headerLine.line,
-          0,
-          rawLength
-        )
-      );
+    const actualCanon =
+      headerLine.actualField !== undefined ? resolveCanonicalFieldName(schema, headerLine.actualField) : undefined;
+    if (actualCanon !== expected) {
       continue;
     }
 
-    if ((headerLine.value ?? "").trim() === "") {
-      diagnostics.push(
-        diagnostic(
-          "empty-header-field",
-          "error",
-          `Header field \`${expected}\` must not be empty.`,
-          headerLine.line,
-          0,
-          rawLength
-        )
-      );
-    }
-
-    if (options.requireListHeader && headerLine.actualField === expected && !headerLine.isListItem) {
+    if (options.requireListHeader && !headerLine.isListItem) {
       diagnostics.push(
         diagnostic(
           "header-not-list",
@@ -68,57 +79,86 @@ export function lintMarkdownDocument(
     }
   }
 
-  if (lines.length > HEADER_FIELDS.length && lines[HEADER_FIELDS.length].trim() !== "") {
-    diagnostics.push(
-      diagnostic(
-        "missing-header-separator",
-        "warning",
-        "Header should be followed by one blank line before document content.",
-        HEADER_FIELDS.length,
-        0,
-        lines[HEADER_FIELDS.length].length || 1
-      )
-    );
+  for (const field of schema.fields) {
+    if (field.type !== "enum") {
+      continue;
+    }
+    const value = merged[field.name];
+    const allowed =
+      field.enumValues && field.enumValues.length > 0 ? field.enumValues : options.allowedStatuses;
+    if (value && !allowed.includes(value)) {
+      diagnostics.push(
+        diagnostic(
+          "invalid-status",
+          "error",
+          `${field.name} must be one of: ${allowed.join(", ")}.`,
+          fieldLineNumber(field.name, lines, schema),
+          0,
+          lines[fieldLineNumber(field.name, lines, schema)]?.length || 1
+        )
+      );
+    }
   }
 
-  const status = header.values.Status;
-  if (status && !options.allowedStatuses.includes(status)) {
-    diagnostics.push(
-      diagnostic(
-        "invalid-status",
-        "error",
-        `Status must be one of: ${options.allowedStatuses.join(", ")}.`,
-        fieldLine("Status"),
-        0,
-        lines[fieldLine("Status")]?.length || 1
-      )
-    );
+  if (lastUpdatedField) {
+    const lastUpdated = merged[lastUpdatedField.name];
+    if (lastUpdated && !isValidIsoDate(lastUpdated)) {
+      diagnostics.push(
+        diagnostic(
+          "invalid-last-updated",
+          "error",
+          `\`${lastUpdatedField.name}\` must be a valid YYYY-MM-DD date.`,
+          fieldLineNumber(lastUpdatedField.name, lines, schema),
+          0,
+          lines[fieldLineNumber(lastUpdatedField.name, lines, schema)]?.length || 1
+        )
+      );
+    }
   }
 
-  const lastUpdated = header.values["Last updated"];
-  if (lastUpdated && !isValidIsoDate(lastUpdated)) {
-    diagnostics.push(
-      diagnostic(
-        "invalid-last-updated",
-        "error",
-        "`Last updated` must be a valid YYYY-MM-DD date.",
-        fieldLine("Last updated"),
-        0,
-        lines[fieldLine("Last updated")]?.length || 1
-      )
+  const lastUpdatedValue = lastUpdatedField ? merged[lastUpdatedField.name] : undefined;
+  validateContentFreshness(documentPath, text, lastUpdatedValue, graph, previousGraph, today, diagnostics, schema);
+
+  for (const field of schema.fields) {
+    if (field.type !== "reference-list" && field.type !== "none-or-reference-list") {
+      continue;
+    }
+
+    const graphKind =
+      field.edgeKind === "dependsOn" ? "dependsOn" : field.edgeKind === "supersedes" ? "supersedes" : undefined;
+
+    validateReferences(
+      field,
+      graphKind,
+      documentPath,
+      merged[field.name],
+      lastUpdatedValue,
+      graph,
+      options,
+      diagnostics,
+      schema,
+      text
     );
   }
-
-  validateContentFreshness(documentPath, text, lastUpdated, graph, previousGraph, today, diagnostics);
-
-  validateReferences("Depends on", "dependsOn", documentPath, header.values["Depends on"], lastUpdated, graph, options, diagnostics);
-  validateReferences("Supersedes", "supersedes", documentPath, header.values.Supersedes, lastUpdated, graph, options, diagnostics);
 
   return diagnostics;
+}
 
-  function fieldLine(field: HeaderField): number {
-    return HEADER_FIELDS.indexOf(field);
+function fieldLineNumber(fieldName: string, lines: string[], schema: LintOptions["schema"]): number {
+  const idx = schema.fields.findIndex((f) => f.name === fieldName);
+  if (idx >= 0 && idx < lines.length) {
+    return idx;
   }
+
+  const label = `${fieldName}:`;
+  for (let i = 0; i < Math.min(lines.length, 40); i += 1) {
+    const cleaned = i === 0 ? lines[i].replace(/^\uFEFF/, "") : lines[i];
+    if (cleaned.includes(label)) {
+      return i;
+    }
+  }
+
+  return Math.max(0, idx);
 }
 
 function validateContentFreshness(
@@ -128,10 +168,14 @@ function validateContentFreshness(
   graph: DocumentGraph,
   previousGraph: DocumentGraph | undefined,
   today: string,
-  diagnostics: LintDiagnostic[]
+  diagnostics: LintDiagnostic[],
+  schema: LintOptions["schema"]
 ): void {
+  const lastUpdatedField = schema.fields.find((f) => f.role === "lastUpdated");
+  const lastUpdatedLine = lastUpdatedField ? fieldLineNumber(lastUpdatedField.name, splitLines(text), schema) : 0;
+
   const previousNode = previousGraph?.documents[documentPath];
-  const currentHash = graph.documents[documentPath]?.contentHashSha256 ?? contentHashForText(text);
+  const currentHash = graph.documents[documentPath]?.contentHashSha256 ?? contentHashForText(text, schema);
   if (!previousNode?.contentHashSha256 || !currentHash) {
     return;
   }
@@ -147,7 +191,7 @@ function validateContentFreshness(
           "unnecessary-last-updated-change",
           "error",
           `\`Last updated\` changed from ${previousNode.lastUpdated} to ${currentLastUpdated}, but document content and stable metadata did not change.`,
-          HEADER_FIELDS.indexOf("Last updated"),
+          lastUpdatedLine,
           0,
           1
         )
@@ -163,7 +207,7 @@ function validateContentFreshness(
         "stale-last-updated",
         "error",
         `Document content changed since the last accepted state; update \`Last updated\` to ${today}.`,
-        HEADER_FIELDS.indexOf("Last updated"),
+        lastUpdatedLine,
         0,
         1
       )
@@ -172,20 +216,48 @@ function validateContentFreshness(
 }
 
 function validateReferences(
-  field: "Depends on" | "Supersedes",
-  kind: "dependsOn" | "supersedes",
+  fieldDef: ResolvedField,
+  graphKind: "dependsOn" | "supersedes" | undefined,
   documentPath: string,
   value: string | undefined,
   currentLastUpdated: string | undefined,
   graph: DocumentGraph,
   options: LintOptions,
-  diagnostics: LintDiagnostic[]
+  diagnostics: LintDiagnostic[],
+  schema: LintOptions["schema"],
+  documentText: string
 ): void {
-  const line = HEADER_FIELDS.indexOf(field);
-  const parsed = parseReferenceValue(value);
+  const field = fieldDef.name;
+  const lines = splitLines(documentText);
+  const line = fieldLineNumber(field, lines, schema);
 
-  if (!value || value.trim() === "") {
-    diagnostics.push(diagnostic("empty-reference-field", "error", `\`${field}\` must be \`None\` or one or more dated Markdown links.`, line, 0, 1));
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) {
+    if (fieldDef.required === false) {
+      return;
+    }
+    const tail =
+      fieldDef.type === "none-or-reference-list"
+        ? "`None` or one or more dated Markdown links."
+        : "one or more dated Markdown links.";
+    diagnostics.push(diagnostic("empty-reference-field", "error", `\`${field}\` must be ${tail}`, line, 0, 1));
+    return;
+  }
+
+  const allowsNone = fieldDef.type === "none-or-reference-list";
+  const parsed = parseReferenceValue(trimmed);
+
+  if (parsed.none && !allowsNone) {
+    diagnostics.push(
+      diagnostic(
+        "raw-header-reference",
+        "error",
+        `\`${field}\` must be one or more dated Markdown links; \`None\` is not allowed for this field.`,
+        line,
+        0,
+        trimmed.length || 1
+      )
+    );
     return;
   }
 
@@ -201,7 +273,7 @@ function validateReferences(
         `\`${field}\` references must be clickable Markdown links with bracketed Last updated dates.`,
         line,
         0,
-        value.length || 1
+        trimmed.length || 1
       )
     );
   }
@@ -266,7 +338,7 @@ function validateReferences(
       );
     }
 
-    if (kind === "dependsOn" && options.warnWhenDependencyNewer) {
+    if (graphKind === "dependsOn" && options.warnWhenDependencyNewer) {
       const comparison = compareIsoDate(currentLastUpdated, targetNode.lastUpdated);
       if (comparison !== undefined && comparison < 0) {
         diagnostics.push(
@@ -282,7 +354,7 @@ function validateReferences(
       }
     }
 
-    if (kind === "supersedes" && options.validateSupersedesNotNewer) {
+    if (graphKind === "supersedes" && options.validateSupersedesNotNewer) {
       const comparison = compareIsoDate(currentLastUpdated, targetNode.lastUpdated);
       if (comparison !== undefined && comparison < 0) {
         diagnostics.push(
@@ -306,28 +378,10 @@ export function buildNormalizedHeaderText(
   graph: DocumentGraph,
   today: string = todayIso(),
   forceLastUpdated: boolean = false,
-  previousGraph?: DocumentGraph
+  previousGraph?: DocumentGraph,
+  schema: LintOptions["schema"] = defaultResolvedSchema()
 ): string {
-  const loose = extractHeaderValuesLoose(text);
-  const previousLastUpdated = previousLastUpdatedForSameContent(documentPath, text, previousGraph);
-  const lastUpdated = previousLastUpdated ??
-    (forceLastUpdated
-      ? recommendedReviewDate(documentPath, graph, today)
-      : isValidIsoDate(loose["Last updated"])
-        ? loose["Last updated"]!
-        : today);
-
-  const values: Record<HeaderField, string> = {
-    Status: normalizeStatus(loose.Status),
-    Owner: loose.Owner || "TODO",
-    Reviewers: loose.Reviewers || "TODO",
-    "Last updated": lastUpdated,
-    Milestone: loose.Milestone || "M0",
-    "Depends on": normalizeReferenceValue(documentPath, loose["Depends on"] || "None", graph, today),
-    Supersedes: normalizeReferenceValue(documentPath, loose.Supersedes || "None", graph, today)
-  };
-
-  return HEADER_FIELDS.map((field) => `- ${field}: ${values[field]}`).join("\n");
+  return buildNormalizedHeaderTextFromSchema(documentPath, text, graph, schema, today, forceLastUpdated, previousGraph);
 }
 
 export function fixMarkdownDocument(
@@ -336,123 +390,44 @@ export function fixMarkdownDocument(
   graph: DocumentGraph,
   today: string = todayIso(),
   forceLastUpdated: boolean = true,
-  previousGraph?: DocumentGraph
+  previousGraph?: DocumentGraph,
+  schema: LintOptions["schema"] = defaultResolvedSchema(),
+  fixOpts?: MarkdownFixOptions
 ): string {
-  const header = buildNormalizedHeaderText(documentPath, text, graph, today, forceLastUpdated, previousGraph);
-  const body = stripExistingHeader(text);
-
-  return body ? `${header}\n\n${body}` : `${header}\n`;
+  return fixMarkdownDocumentWithSchema(
+    documentPath,
+    text,
+    graph,
+    schema,
+    today,
+    {
+      forceLastUpdated,
+      fixLevel: fixOpts?.fixLevel
+    },
+    previousGraph
+  );
 }
 
-function normalizeStatus(value: string | undefined): string {
-  const trimmed = (value ?? "").trim();
-  if (!trimmed) {
-    return "Draft";
-  }
-
-  const canonical = DEFAULT_STATUSES.find((status) => status.toLowerCase() === trimmed.toLowerCase());
-  return canonical ?? "Draft";
+export function normalizeReferenceValue(
+  documentPath: string,
+  value: string,
+  graph: DocumentGraph,
+  today: string = todayIso()
+): string {
+  return normalizeReferenceValueFromSchema(documentPath, value, graph, today);
 }
 
-export function normalizeReferenceValue(documentPath: string, value: string, graph: DocumentGraph, today: string = todayIso()): string {
-  const trimmed = value.trim();
-  if (!trimmed || trimmed === "None") {
-    return "None";
-  }
-
-  const candidates = extractReferenceCandidates(trimmed);
-  if (candidates.length === 0) {
-    return "None";
-  }
-
-  const references = candidates
-    .map((candidate) => {
-      const resolvedTarget = resolveReferenceTarget(documentPath, candidate.target);
-      const targetNode = resolvedTarget ? graph.documents[resolvedTarget] : undefined;
-
-      if (resolvedTarget && !targetNode) {
-        return undefined;
-      }
-
-      const targetLastUpdated = targetNode?.lastUpdated;
-      const date = isValidIsoDate(targetLastUpdated)
-        ? targetLastUpdated
-        : isValidIsoDate(candidate.declaredLastUpdated)
-          ? candidate.declaredLastUpdated
-          : isExternalTarget(candidate.target)
-            ? today
-            : targetNode
-              ? today
-              : undefined;
-
-      if (!date) {
-        return undefined;
-      }
-
-      return formatReference(candidate.label, candidate.target, date);
-    })
-    .filter((reference): reference is string => Boolean(reference));
-
-  return references.length > 0 ? references.join(", ") : "None";
-}
-
-export function headerReplacementRange(text: string): { startLine: number; endLineExclusive: number } {
-  const loose = extractHeaderValuesLoose(text);
-  const hasAnyHeaderField = Object.keys(loose).length > 0;
-
-  if (!hasAnyHeaderField) {
+export function headerReplacementRange(
+  text: string,
+  schema: LintOptions["schema"] = defaultResolvedSchema()
+): { startLine: number; endLineExclusive: number } {
+  const merged = mergeCanonicalHeaderValues(text, schema);
+  if (Object.keys(merged).length === 0) {
     return { startLine: 0, endLineExclusive: 0 };
   }
 
-  const lines = splitLines(text);
-  const includeSeparator = lines[HEADER_FIELDS.length]?.trim() === "";
-
-  return {
-    startLine: 0,
-    endLineExclusive: HEADER_FIELDS.length + (includeSeparator ? 1 : 0)
-  };
-}
-
-export function recommendedReviewDate(documentPath: string, graph: DocumentGraph, fallbackToday: string = todayIso()): string {
-  const relatedDates = graph.edges
-    .filter((edge) => edge.from === documentPath)
-    .map((edge) => edge.actualLastUpdated)
-    .filter(isValidIsoDate);
-
-  return [fallbackToday, ...relatedDates].sort().at(-1) ?? fallbackToday;
-}
-
-function previousLastUpdatedForSameContent(documentPath: string, text: string, previousGraph: DocumentGraph | undefined): string | undefined {
-  const previousNode = previousGraph?.documents[documentPath];
-  if (!previousNode?.contentHashSha256 || !isValidIsoDate(previousNode.lastUpdated)) {
-    return undefined;
-  }
-
-  return previousNode.contentHashSha256 === contentHashForText(text) ? previousNode.lastUpdated : undefined;
-}
-
-function stripExistingHeader(text: string): string {
-  const lines = splitLines(text);
-  const removable = new Set<number>();
-  const scanLimit = Math.min(lines.length, 30);
-
-  for (let index = 0; index < scanLimit; index += 1) {
-    const match = /^(?:-\s+)?([^:]+):\s*(.*)$/.exec(lines[index]);
-    if (match && HEADER_FIELDS.includes(match[1].trim() as HeaderField)) {
-      removable.add(index);
-    }
-  }
-
-  const remaining = lines.filter((_line, index) => !removable.has(index));
-  while (remaining.length > 0 && remaining[0].trim() === "") {
-    remaining.shift();
-  }
-
-  while (remaining.length > 1 && remaining[0].trim() === "" && remaining[1].trim() === "") {
-    remaining.shift();
-  }
-
-  return remaining.join("\n").replace(/\n{3,}/g, "\n\n").replace(/^\s*\n/, "").replace(/\s+$/, "");
+  const end = headerBlockEndLineExclusive(text, schema);
+  return { startLine: 0, endLineExclusive: end };
 }
 
 function diagnostic(
@@ -473,5 +448,3 @@ function diagnostic(
     endCharacter: Math.max(endCharacter, character + EMPTY_RANGE.endCharacter)
   };
 }
-
-const DEFAULT_STATUSES = ["Draft", "In Review", "Approved", "Superseded"];

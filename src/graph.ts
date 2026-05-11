@@ -1,7 +1,9 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { extractReferenceCandidates, parseHeader, resolveReferenceTarget, titleFromMarkdown } from "./header";
+import { extractReferenceCandidates, resolveReferenceTarget, splitLines, titleFromMarkdown } from "./header";
+import { headerBlockEndLineExclusive, mergeCanonicalHeaderValues } from "./reconcile";
+import type { ResolvedHeaderSchema } from "./schema";
 import { DocumentGraph, DocumentInput, DocumentNode, GraphEdge, GraphEdgeKind } from "./types";
 
 export function normalizeWorkspacePath(filePath: string): string {
@@ -12,23 +14,32 @@ export function hashSha256(text: string): string {
   return crypto.createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-export function buildDocumentGraph(workspaceRoot: string, documents: DocumentInput[]): DocumentGraph {
+export function buildDocumentGraph(
+  workspaceRoot: string,
+  documents: DocumentInput[],
+  schema: ResolvedHeaderSchema
+): DocumentGraph {
   const nodes: Record<string, DocumentNode> = {};
+
+  const dependsField = schema.fields.find((f) => f.edgeKind === "dependsOn");
+  const supersedesField = schema.fields.find((f) => f.edgeKind === "supersedes");
+  const lastUpdatedField = schema.fields.find((f) => f.role === "lastUpdated");
 
   for (const document of documents) {
     const documentPath = normalizeWorkspacePath(document.path);
-    const header = parseHeader(document.text);
-    const stableMetadata = stableMetadataForHash(document.text);
+    const merged = mergeCanonicalHeaderValues(document.text, schema);
+    const stableMetadata = stableMetadataForHash(document.text, schema);
+
     nodes[documentPath] = {
       path: documentPath,
       hashSha256: hashSha256(document.text),
-      contentHashSha256: contentHashForText(document.text),
+      contentHashSha256: contentHashForText(document.text, schema),
       stableMetadataHashSha256: hashSha256(stableMetadata),
-      status: header.values.Status,
-      owner: header.values.Owner,
-      reviewers: header.values.Reviewers,
-      lastUpdated: header.values["Last updated"],
-      milestone: header.values.Milestone,
+      status: merged.Status,
+      owner: merged.Owner,
+      reviewers: merged.Reviewers,
+      lastUpdated: lastUpdatedField ? merged[lastUpdatedField.name] : merged["Last updated"],
+      milestone: merged.Milestone,
       title: titleFromMarkdown(document.text)
     };
   }
@@ -36,9 +47,13 @@ export function buildDocumentGraph(workspaceRoot: string, documents: DocumentInp
   const edges: GraphEdge[] = [];
   for (const document of documents) {
     const from = normalizeWorkspacePath(document.path);
-    const header = parseHeader(document.text);
-    collectEdges("dependsOn", from, header.values["Depends on"], nodes, edges);
-    collectEdges("supersedes", from, header.values.Supersedes, nodes, edges);
+    const merged = mergeCanonicalHeaderValues(document.text, schema);
+    if (dependsField) {
+      collectEdges("dependsOn", from, merged[dependsField.name], nodes, edges);
+    }
+    if (supersedesField) {
+      collectEdges("supersedes", from, merged[supersedesField.name], nodes, edges);
+    }
   }
 
   return {
@@ -50,24 +65,9 @@ export function buildDocumentGraph(workspaceRoot: string, documents: DocumentInp
   };
 }
 
-export function bodyForHash(text: string): string {
-  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
-  let bodyStart = 0;
-
-  for (const field of ["Status", "Owner", "Reviewers", "Last updated", "Milestone", "Depends on", "Supersedes"]) {
-    const match = /^(?:-\s+)?([^:]+):\s*/.exec(lines[bodyStart] ?? "");
-    if (!match || match[1].trim() !== field) {
-      bodyStart = 0;
-      break;
-    }
-
-    bodyStart += 1;
-  }
-
-  if (bodyStart > 0 && lines[bodyStart]?.trim() === "") {
-    bodyStart += 1;
-  }
-
+export function bodyForHash(text: string, schema: ResolvedHeaderSchema): string {
+  const bodyStart = headerBlockEndLineExclusive(text, schema);
+  const lines = splitLines(text);
   const remaining = lines.slice(bodyStart);
   while (remaining.length > 0 && remaining[0].trim() === "") {
     remaining.shift();
@@ -76,20 +76,20 @@ export function bodyForHash(text: string): string {
   return remaining.join("\n").trimEnd();
 }
 
-export function contentHashForText(text: string): string {
-  return hashSha256(`${stableMetadataForHash(text)}\n\n${bodyForHash(text)}`);
+export function contentHashForText(text: string, schema: ResolvedHeaderSchema): string {
+  return hashSha256(`${stableMetadataForHash(text, schema)}\n\n${bodyForHash(text, schema)}`);
 }
 
-function stableMetadataForHash(text: string): string {
-  const header = parseHeader(text);
-  const stableValues = {
-    Status: header.values.Status ?? "",
-    Owner: header.values.Owner ?? "",
-    Reviewers: header.values.Reviewers ?? "",
-    Milestone: header.values.Milestone ?? "",
-    "Depends on": stableReferenceTargets(header.values["Depends on"]),
-    Supersedes: stableReferenceTargets(header.values.Supersedes)
-  };
+export function stableMetadataForHash(text: string, schema: ResolvedHeaderSchema): string {
+  const merged = mergeCanonicalHeaderValues(text, schema);
+  const stableValues: Record<string, string | string[]> = {};
+  for (const field of schema.fields) {
+    if (field.freshness === "stable") {
+      stableValues[field.name] = merged[field.name] ?? "";
+    } else if (field.freshness === "stable-targets") {
+      stableValues[field.name] = stableReferenceTargets(merged[field.name]);
+    }
+  }
 
   return JSON.stringify(stableValues);
 }

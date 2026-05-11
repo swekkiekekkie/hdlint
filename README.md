@@ -59,7 +59,11 @@ gone.
 
 ## Configuration
 
-Create `hdlinter.config.json` in the workspace root:
+hdlinter is opt-in per project. The extension only lints a Markdown workspace when
+`hdlinter.conf.json` exists somewhere above the opened folder. Without that marker,
+it stays silent.
+
+Create `hdlinter.conf.json` in the project root:
 
 ```json
 {
@@ -72,6 +76,16 @@ Create `hdlinter.config.json` in the workspace root:
 - `allowMissingHeaders` lets freeform Markdown files exist without a metadata header.
 - When missing headers are not allowed, Cursor exposes Quick Fixes to either insert a
   normalized header or add the file to `ignore`.
+- The config file may be empty. An empty marker means "use defaults."
+
+Optional header schema (see [Diagnostics reference](docs/diagnostics.md)):
+
+- `schemaVersion`, `header.fields`, `statuses`, `fieldAliases`, `stripUnknownHeaderFields`
+  customize field order, validation, and migration aliases.
+- After schema changes, run `hdlinter --fix` (safe reorder + placeholders). Run
+  `hdlinter --fix-aggressive` or use the editor quick fix **Remove header fields not in schema**
+  to drop consecutive header lines whose names are not in the schema.
+- Any `hdlinter.conf.json` schema validation error blocks lint and state writes until resolved.
 
 ## Cursor Setup
 
@@ -106,16 +120,26 @@ Run without installing:
 npx hdlinter .
 ```
 
+When the CLI cannot find `hdlinter.conf.json` above the current directory, it creates
+an empty marker at the nearest `package.json` or `.git` root. If neither exists, it
+creates the marker in the current directory. That first run opts the project in.
+
 Lint a workspace and rebuild hidden graph state:
 
 ```sh
 npx hdlinter ../aicompliance --write-state
 ```
 
-Autofix a workspace and rebuild hidden graph state:
+Autofix a workspace (safe structural fixes and placeholders; does not remove unknown header lines):
 
 ```sh
 npx hdlinter ../aicompliance --fix
+```
+
+Same as `--fix`, plus strip consecutive header lines not declared in the configured schema:
+
+```sh
+npx hdlinter ../aicompliance --fix-aggressive
 ```
 
 The CLI exits non-zero when errors are found.
@@ -127,7 +151,10 @@ For quick local CLI testing from this repo:
 ```sh
 npm install
 npm run build
-npm exec -- hdlinter samples
+tmpdir="$(mktemp -d)"
+printf "" > "$tmpdir/hdlinter.conf.json"
+printf -- "- Status: Draft\n- Owner: Test\n- Reviewers: Test\n- Last updated: 2026-05-11\n- Milestone: M0\n- Depends on: None\n- Supersedes: None\n\n# Sample\n" > "$tmpdir/sample.md"
+npm exec -- hdlinter "$tmpdir"
 ```
 
 `npm link` works for local development, but publishing to npm is the intended path for

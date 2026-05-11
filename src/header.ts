@@ -1,30 +1,45 @@
 import path from "node:path";
-import { HEADER_FIELDS, HeaderField, HeaderReference, HeaderValues, ParsedHeader, ReferenceParseResult } from "./types";
+import { fieldIndex, type ResolvedHeaderSchema } from "./schema";
+import { HeaderReference, ParsedHeader, ReferenceParseResult } from "./types";
 
 const REFERENCE_TOKEN = /^\[([^\]]+)\]\(([^)]+)\)(?:\s+\[(\d{4}-\d{2}-\d{2})\])?/;
 const MARKDOWN_LINK_CANDIDATE = /^\[([^\]]+)\]\(([^)]+)\)(?:\s+\[([^\]]+)\])?$/;
+
+export function resolveCanonicalFieldName(schema: ResolvedHeaderSchema, rawFieldName: string): string | undefined {
+  const trimmed = rawFieldName.trim();
+  if (schema.aliasToCanonical.has(trimmed)) {
+    return schema.aliasToCanonical.get(trimmed);
+  }
+  if (fieldIndex(schema, trimmed) >= 0) {
+    return trimmed;
+  }
+  return undefined;
+}
 
 export function splitLines(text: string): string[] {
   return text.replace(/^\uFEFF/, "").split(/\r?\n/);
 }
 
-export function parseHeader(text: string): ParsedHeader {
+export function parseHeader(text: string, schema: ResolvedHeaderSchema): ParsedHeader {
   const lines = splitLines(text);
-  const values: HeaderValues = {};
-  const parsedLines = HEADER_FIELDS.map((expectedField, index) => {
+  const values: Record<string, string> = {};
+  const parsedLines = schema.fields.map((fieldDef, index) => {
     const raw = lines[index] ?? "";
     const cleaned = index === 0 ? raw.replace(/^\uFEFF/, "") : raw;
     const match = /^(?:-\s+)?([^:]+):\s*(.*)$/.exec(cleaned);
-    const actualField = match?.[1]?.trim();
+    const actualFieldRaw = match?.[1]?.trim();
     const value = match?.[2]?.trim();
 
-    if (actualField && HEADER_FIELDS.includes(actualField as HeaderField)) {
-      values[actualField as HeaderField] = value ?? "";
+    if (actualFieldRaw !== undefined) {
+      const canonicalActual = resolveCanonicalFieldName(schema, actualFieldRaw);
+      if (canonicalActual !== undefined) {
+        values[canonicalActual] = value ?? "";
+      }
     }
 
     return {
-      expectedField,
-      actualField,
+      expectedField: fieldDef.name,
+      actualField: actualFieldRaw,
       value,
       line: index,
       raw,
@@ -32,17 +47,22 @@ export function parseHeader(text: string): ParsedHeader {
     };
   });
 
+  const firstCanonical =
+    parsedLines[0]?.actualField !== undefined
+      ? resolveCanonicalFieldName(schema, parsedLines[0].actualField)
+      : undefined;
+
   return {
     values,
     lines: parsedLines,
-    hasHeaderStart: parsedLines[0]?.actualField === "Status",
-    headerLineCount: HEADER_FIELDS.length
+    hasHeaderStart: firstCanonical === schema.fields[0]?.name,
+    headerLineCount: schema.fields.length
   };
 }
 
-export function extractHeaderValuesLoose(text: string): HeaderValues {
+export function extractHeaderValuesLoose(text: string, schema: ResolvedHeaderSchema): Record<string, string> {
   const lines = splitLines(text).slice(0, 20);
-  const values: HeaderValues = {};
+  const values: Record<string, string> = {};
 
   for (const line of lines) {
     const match = /^(?:-\s+)?([^:]+):\s*(.*)$/.exec(line);
@@ -50,9 +70,9 @@ export function extractHeaderValuesLoose(text: string): HeaderValues {
       continue;
     }
 
-    const field = match[1].trim();
-    if (HEADER_FIELDS.includes(field as HeaderField)) {
-      values[field as HeaderField] = match[2].trim();
+    const canonical = resolveCanonicalFieldName(schema, match[1].trim());
+    if (canonical !== undefined) {
+      values[canonical] = match[2].trim();
     }
   }
 

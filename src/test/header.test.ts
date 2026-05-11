@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { shouldIgnorePath } from "../config";
 import { buildDocumentGraph, contentHashForText } from "../graph";
-import { buildNormalizedHeaderText, fixMarkdownDocument, lintMarkdownDocument } from "../linter";
-import { DEFAULT_LINT_OPTIONS, DocumentInput, HeaderField, HeaderValues } from "../types";
+import { buildNormalizedHeaderText, DEFAULT_LINT_OPTIONS, fixMarkdownDocument, lintMarkdownDocument } from "../linter";
+import { DocumentInput, HeaderField, HeaderValues } from "../types";
 
 function markdownDocument(values: HeaderValues = {}, body = "# A"): string {
   const fields: Record<HeaderField, string> = {
@@ -45,7 +45,7 @@ test("valid dated markdown references pass", () => {
     }
   ];
 
-  const graph = buildDocumentGraph("/tmp/workspace", documents);
+  const graph = buildDocumentGraph("/tmp/workspace", documents, DEFAULT_LINT_OPTIONS.schema);
   const diagnostics = lintMarkdownDocument(documents[0].path, documents[0].text, graph, DEFAULT_LINT_OPTIONS);
 
   assert.deepEqual(diagnostics, []);
@@ -57,7 +57,7 @@ test("plain headers are accepted but reported as non-list headers", () => {
     text: plainMarkdownDocument()
   };
 
-  const graph = buildDocumentGraph("/tmp/workspace", [document]);
+  const graph = buildDocumentGraph("/tmp/workspace", [document], DEFAULT_LINT_OPTIONS.schema);
   const diagnostics = lintMarkdownDocument(document.path, document.text, graph, DEFAULT_LINT_OPTIONS);
 
   assert.equal(diagnostics.filter((diagnostic) => diagnostic.code === "header-not-list").length, 7);
@@ -68,7 +68,7 @@ test("missing headers can be explicitly allowed", () => {
     path: "docs/freeform.md",
     text: ["# Freeform", "", "No metadata header yet."].join("\n")
   };
-  const graph = buildDocumentGraph("/tmp/workspace", [document]);
+  const graph = buildDocumentGraph("/tmp/workspace", [document], DEFAULT_LINT_OPTIONS.schema);
 
   const diagnostics = lintMarkdownDocument(
     document.path,
@@ -92,7 +92,7 @@ test("raw path dependencies are reported and can be normalized", () => {
     }
   ];
 
-  const graph = buildDocumentGraph("/tmp/workspace", documents);
+  const graph = buildDocumentGraph("/tmp/workspace", documents, DEFAULT_LINT_OPTIONS.schema);
   const diagnostics = lintMarkdownDocument(documents[0].path, documents[0].text, graph, DEFAULT_LINT_OPTIONS);
   assert.ok(diagnostics.some((diagnostic) => diagnostic.code === "raw-header-reference"));
 
@@ -112,7 +112,7 @@ test("stale dependency date is reported", () => {
     }
   ];
 
-  const graph = buildDocumentGraph("/tmp/workspace", documents);
+  const graph = buildDocumentGraph("/tmp/workspace", documents, DEFAULT_LINT_OPTIONS.schema);
   const diagnostics = lintMarkdownDocument(documents[0].path, documents[0].text, graph, DEFAULT_LINT_OPTIONS);
 
   assert.ok(diagnostics.some((diagnostic) => diagnostic.code === "stale-reference-date"));
@@ -128,8 +128,8 @@ test("body or stable metadata changes require today's Last updated date", () => 
     text: markdownDocument({ "Last updated": "2026-05-10" }, "# A\n\nChanged body.")
   };
 
-  const previousGraph = buildDocumentGraph("/tmp/workspace", [previousDocument]);
-  const graph = buildDocumentGraph("/tmp/workspace", [currentDocument]);
+  const previousGraph = buildDocumentGraph("/tmp/workspace", [previousDocument], DEFAULT_LINT_OPTIONS.schema);
+  const graph = buildDocumentGraph("/tmp/workspace", [currentDocument], DEFAULT_LINT_OPTIONS.schema);
   const diagnostics = lintMarkdownDocument(
     currentDocument.path,
     currentDocument.text,
@@ -155,8 +155,8 @@ test("date-only Last updated changes are rejected and restored by autofix", () =
     text: markdownDocument({ "Last updated": "2026-05-11" }, "# A\n\nSame body.")
   };
 
-  const previousGraph = buildDocumentGraph("/tmp/workspace", [previousDocument]);
-  const graph = buildDocumentGraph("/tmp/workspace", [currentDocument]);
+  const previousGraph = buildDocumentGraph("/tmp/workspace", [previousDocument], DEFAULT_LINT_OPTIONS.schema);
+  const graph = buildDocumentGraph("/tmp/workspace", [currentDocument], DEFAULT_LINT_OPTIONS.schema);
   const diagnostics = lintMarkdownDocument(
     currentDocument.path,
     currentDocument.text,
@@ -182,16 +182,20 @@ test("reference date refreshes do not change the content hash", () => {
     "Depends on": "[B](b.md) [2026-05-11]"
   });
 
-  assert.equal(contentHashForText(current), contentHashForText(previous));
+  assert.equal(contentHashForText(current, DEFAULT_LINT_OPTIONS.schema), contentHashForText(previous, DEFAULT_LINT_OPTIONS.schema));
 });
 
 test("graph state is deterministic and portable", () => {
-  const graph = buildDocumentGraph("/tmp/workspace-a", [
-    {
-      path: "docs/a.md",
-      text: markdownDocument()
-    }
-  ]);
+  const graph = buildDocumentGraph(
+    "/tmp/workspace-a",
+    [
+      {
+        path: "docs/a.md",
+        text: markdownDocument()
+      }
+    ],
+    DEFAULT_LINT_OPTIONS.schema
+  );
 
   assert.equal(graph.workspaceRoot, ".");
   assert.equal(graph.generatedAt, "");
@@ -203,7 +207,7 @@ test("normalizer canonicalizes status casing", () => {
     text: markdownDocument({ Status: "draft" }, "# A")
   };
 
-  const graph = buildDocumentGraph("/tmp/workspace", [document]);
+  const graph = buildDocumentGraph("/tmp/workspace", [document], DEFAULT_LINT_OPTIONS.schema);
   const header = buildNormalizedHeaderText(document.path, document.text, graph, "2026-05-10");
 
   assert.match(header, /^- Status: Draft$/m);
@@ -227,7 +231,7 @@ test("full document fixer inserts a list header without deleting existing title"
     ].join("\n")
   };
 
-  const graph = buildDocumentGraph("/tmp/workspace", [document]);
+  const graph = buildDocumentGraph("/tmp/workspace", [document], DEFAULT_LINT_OPTIONS.schema);
   const fixed = fixMarkdownDocument(document.path, document.text, graph, "2026-05-10");
 
   assert.match(fixed, /^- Status: Draft\n/);
@@ -240,12 +244,12 @@ test("full document fixer drops unresolvable local references", () => {
     text: markdownDocument({ "Depends on": "missing.md" }, "# A")
   };
 
-  const graph = buildDocumentGraph("/tmp/workspace", [document]);
+  const graph = buildDocumentGraph("/tmp/workspace", [document], DEFAULT_LINT_OPTIONS.schema);
   const fixed = fixMarkdownDocument(document.path, document.text, graph, "2026-05-10");
 
   assert.match(fixed, /^- Depends on: None$/m);
 
-  const fixedGraph = buildDocumentGraph("/tmp/workspace", [{ ...document, text: fixed }]);
+  const fixedGraph = buildDocumentGraph("/tmp/workspace", [{ ...document, text: fixed }], DEFAULT_LINT_OPTIONS.schema);
   const diagnostics = lintMarkdownDocument(document.path, fixed, fixedGraph, DEFAULT_LINT_OPTIONS);
 
   assert.deepEqual(diagnostics, []);
